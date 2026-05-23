@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["control-table"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+heapless = "0.9"
