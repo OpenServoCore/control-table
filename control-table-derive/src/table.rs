@@ -69,22 +69,29 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     let region_refs = region_fields.iter().map(|rf| {
         let ty = rf.inner_ty;
-        quote!(&<#ty>::REGION_DESC)
+        quote!(&<#ty>::DESC)
     });
 
-    let const_new_inits = region_fields.iter().map(|rf| {
+    let region_extents = region_fields.iter().map(|rf| {
+        let ty = rf.inner_ty;
+        quote!((<#ty>::DESC.addr, <#ty>::DESC.size))
+    });
+
+    let new_inits = region_fields.iter().map(|rf| {
         let ident = rf.ident;
         let storage_ty = rf.storage_ty;
         let inner_ty = rf.inner_ty;
-        quote!(#ident: <#storage_ty>::new(<#inner_ty>::const_new()))
+        quote!(#ident: <#storage_ty>::new(<#inner_ty>::new()))
     });
 
     let region_base_arms = region_fields.iter().map(|rf| {
         let ident = rf.ident;
         let inner_ty = rf.inner_ty;
         quote! {
-            if addr == <#inner_ty>::REGION_DESC.addr {
-                return ::control_table::RegionStorageRaw::region_ptr(&self.#ident) as *mut u8;
+            if ::core::ptr::eq(desc, <#inner_ty>::DESC) {
+                return ::core::option::Option::Some(
+                    ::control_table::RegionStorageRaw::region_ptr(&self.#ident) as *mut u8,
+                );
             }
         }
     });
@@ -101,9 +108,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         impl #table_ty {
             pub const REGIONS: &'static [&'static ::control_table::RegionDesc] =
                 &[#(#region_refs),*];
+        }
 
-            pub const fn const_new() -> Self {
-                Self { #(#const_new_inits),* }
+        #[allow(clippy::new_without_default)]
+        impl #table_ty {
+            pub const fn new() -> Self {
+                Self { #(#new_inits),* }
             }
         }
 
@@ -112,10 +122,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 Self::REGIONS
             }
 
-            fn region_base(&self, desc: &::control_table::RegionDesc) -> *mut u8 {
-                let addr = desc.addr;
+            fn region_base(
+                &self,
+                desc: &::control_table::RegionDesc,
+            ) -> ::core::option::Option<*mut u8> {
                 #(#region_base_arms)*
-                ::core::ptr::null_mut()
+                ::core::option::Option::None
             }
         }
 
@@ -125,6 +137,28 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         const _: () = {
             assert!(::core::mem::size_of::<#table_ty>() <= (#max_sram as usize));
+        };
+
+        const _: () = {
+            const EXTENTS: &[(u16, u16)] = &[#(#region_extents),*];
+            let mut i = 0;
+            while i < EXTENTS.len() {
+                let (ai, si) = EXTENTS[i];
+                if (ai as u32) + (si as u32) > 0x10000 {
+                    panic!("Table region exceeds u16 address space");
+                }
+                let mut j = i + 1;
+                while j < EXTENTS.len() {
+                    let (aj, sj) = EXTENTS[j];
+                    let i_end = (ai as u32) + (si as u32);
+                    let j_end = (aj as u32) + (sj as u32);
+                    if (ai as u32) < j_end && (aj as u32) < i_end {
+                        panic!("Table regions overlap");
+                    }
+                    j += 1;
+                }
+                i += 1;
+            }
         };
     })
 }
@@ -139,6 +173,11 @@ fn check_repr_c(attrs: &[Attribute], struct_span: proc_macro2::Span) -> syn::Res
             if m.path.is_ident("C") {
                 has_c = true;
                 Ok(())
+            } else if m.path.is_ident("packed") {
+                if m.input.peek(syn::token::Paren) {
+                    let _: proc_macro2::Group = m.input.parse()?;
+                }
+                Err(m.error("Table derive forbids #[repr(packed)] (unaligned reads + offset_of are unsound)"))
             } else if m.path.is_ident("align") {
                 if m.input.peek(syn::token::Paren) {
                     let _: proc_macro2::Group = m.input.parse()?;

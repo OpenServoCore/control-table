@@ -2,7 +2,8 @@ use crate::stage::StagedView;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub enum RegmapError {
+#[non_exhaustive]
+pub enum Error {
     OutOfRange,
     AccessError,
     StagingFull,
@@ -48,6 +49,8 @@ pub struct FieldDesc {
     pub validators: &'static [FieldValidator],
 }
 
+/// `size` is `size_of::<Self>()` and may exceed the sum of `fields` (skipped fields
+/// stay in the layout for padding); walks return `AccessError` inside those gaps.
 #[derive(Copy, Clone, Debug)]
 pub struct BlockDesc {
     pub addr: u16,
@@ -65,8 +68,8 @@ pub struct RegionDesc {
     pub validators: &'static [RegionValidator],
 }
 
-pub type BlockValidator = fn(&StagedView, u16, u16) -> Result<(), RegmapError>;
-pub type RegionValidator = fn(&StagedView) -> Result<(), RegmapError>;
+pub type BlockValidator = fn(&StagedView, u16, u16) -> Result<(), Error>;
+pub type RegionValidator = fn(&StagedView) -> Result<(), Error>;
 
 #[derive(Copy, Clone, Debug)]
 pub enum FieldValidator {
@@ -98,7 +101,7 @@ pub enum FieldValidator {
         abs: bool,
         rhs: Rhs<i32>,
     },
-    Custom(fn(&StagedView, u16, u16) -> Result<(), RegmapError>),
+    Custom(fn(&StagedView, u16, u16) -> Result<(), Error>),
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -117,4 +120,73 @@ pub enum CompareOp {
     Ge,
     Eq,
     Ne,
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for FieldValidator {
+    fn format(&self, f: defmt::Formatter) {
+        match self {
+            Self::EnumU8 { allowed } => defmt::write!(f, "EnumU8 {{ allowed: {} }}", allowed),
+            Self::CompareU8 { op, abs, rhs } => {
+                defmt::write!(f, "CompareU8 {{ op: {}, abs: {}, rhs: {} }}", op, abs, rhs)
+            }
+            Self::CompareU16 { op, abs, rhs } => {
+                defmt::write!(f, "CompareU16 {{ op: {}, abs: {}, rhs: {} }}", op, abs, rhs)
+            }
+            Self::CompareI8 { op, abs, rhs } => {
+                defmt::write!(f, "CompareI8 {{ op: {}, abs: {}, rhs: {} }}", op, abs, rhs)
+            }
+            Self::CompareI16 { op, abs, rhs } => {
+                defmt::write!(f, "CompareI16 {{ op: {}, abs: {}, rhs: {} }}", op, abs, rhs)
+            }
+            Self::CompareI32 { op, abs, rhs } => {
+                defmt::write!(f, "CompareI32 {{ op: {}, abs: {}, rhs: {} }}", op, abs, rhs)
+            }
+            Self::Custom(_) => defmt::write!(f, "Custom(<fn>)"),
+        }
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for FieldDesc {
+    fn format(&self, f: defmt::Formatter) {
+        defmt::write!(
+            f,
+            "FieldDesc {{ addr: {}, size: {}, struct_offset: {}, access: {}, validators: {} }}",
+            self.addr,
+            self.size,
+            self.struct_offset,
+            self.access,
+            self.validators,
+        )
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for BlockDesc {
+    fn format(&self, f: defmt::Formatter) {
+        defmt::write!(
+            f,
+            "BlockDesc {{ addr: {}, size: {}, struct_offset: {}, fields: {}, validators: <{} fn> }}",
+            self.addr,
+            self.size,
+            self.struct_offset,
+            self.fields,
+            self.validators.len(),
+        )
+    }
+}
+
+#[cfg(feature = "defmt")]
+impl defmt::Format for RegionDesc {
+    fn format(&self, f: defmt::Formatter) {
+        defmt::write!(
+            f,
+            "RegionDesc {{ addr: {}, size: {}, blocks: {}, validators: <{} fn> }}",
+            self.addr,
+            self.size,
+            self.blocks,
+            self.validators.len(),
+        )
+    }
 }
