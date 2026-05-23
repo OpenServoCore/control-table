@@ -1,10 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["control-table"]
+members = ["control-table", "control-table-derive"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-heapless = "0.9"
+heapless             = "0.9"
+control-table-derive = { path = "control-table-derive" }
