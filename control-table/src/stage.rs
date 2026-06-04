@@ -1,10 +1,38 @@
 use crate::desc::Error;
 use crate::route::{Router, router_read_bytes};
 
-/// Sized to fit one max-length write; staged writes share this budget until
-/// a commit.
-pub const STAGE_DATA_CAP: usize = 128;
-pub const STAGE_ENTRY_CAP: usize = 16;
+/// Total staging buffer for staged write data, in bytes. Must fit the
+/// largest single write the caller stages. Override with
+/// `CONTROL_TABLE_STAGE_DATA_CAP`. Staged writes share this budget until a
+/// commit.
+pub const STAGE_DATA_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_DATA_CAP"), 128);
+
+/// Max number of staged entries before a commit. Override with
+/// `CONTROL_TABLE_STAGE_ENTRY_CAP`.
+pub const STAGE_ENTRY_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_ENTRY_CAP"), 16);
+
+const fn env_usize(value: Option<&'static str>, default: usize) -> usize {
+    match value {
+        Some(s) => parse_usize(s),
+        None => default,
+    }
+}
+
+const fn parse_usize(s: &str) -> usize {
+    let bytes = s.as_bytes();
+    let mut n: usize = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        assert!(
+            b >= b'0' && b <= b'9',
+            "CONTROL_TABLE_STAGE_* must be a decimal integer",
+        );
+        n = n * 10 + (b - b'0') as usize;
+        i += 1;
+    }
+    n
+}
 
 #[derive(Copy, Clone)]
 pub(crate) struct StagedEntry {
