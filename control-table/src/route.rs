@@ -6,10 +6,10 @@ use crate::validate::{run_block_validators, run_field_validators, run_region_val
 /// pointer from `region_base`; caller must hold its single-writer guarantee.
 ///
 /// Default methods are gated `where Self: Sized` so they aren't callable via
-/// `&dyn Router` — `router_*` free fns take `&dyn Router` internally, and the
-/// `Sized` bound prevents the trait-object recursion that would otherwise result.
-/// Callers wanting to abstract over routers must take `&S: Router` generically,
-/// not `&dyn Router`.
+/// `&dyn Router`. `router_*` free fns are generic `<R: Router + ?Sized>` so the
+/// hot Read path (called with `&ControlTable`) monomorphizes and inlines the
+/// `regions()` / `region_base()` calls, while off-path callers (`StagedView`'s
+/// internal `&dyn Router`) keep the existing dynamic dispatch path.
 pub trait Router {
     fn regions(&self) -> &'static [&'static RegionDesc];
     fn region_base(&self, desc: &RegionDesc) -> Option<*mut u8>;
@@ -21,23 +21,69 @@ pub trait Router {
         router_read_bytes(self, addr, dst)
     }
 
+    /// Iterator-shape read: yields one `ReadChunk` per descriptor segment of
+    /// `[addr, addr+len)`. `Copy` chunks borrow directly from the region's
+    /// backing storage; `Zero` chunks describe phantom address spans (gaps
+    /// between fields/blocks/regions, `Reserved` fields, and ranges outside
+    /// every region) that the caller must materialize as zero bytes. The
+    /// concatenation of chunk payloads always equals `len` bytes.
+    fn read_iter(&self, addr: u16, len: u16) -> ReadIter<'_, Self>
+    where
+        Self: Sized,
+    {
+        router_read_iter(self, addr, len)
+    }
+
     fn write_bytes(&self, addr: u16, src: &[u8], staged: &mut StagedWrites) -> Result<(), Error>
     where
         Self: Sized,
     {
         let snap = staged.snapshot();
-        router_stage_bytes(self, addr, src, staged)?;
-        // SAFETY: caller upholds Router's single-writer contract.
-        unsafe { commit_staged_range(self, staged, &snap) };
-        staged.rewind_to(snap);
-        Ok(())
+        staged.push(addr, src)?;
+        self.write_bytes_iter(addr, staged, &snap)
+    }
+
+    /// Validate + commit a write to `[addr, addr+total)` where `total` is the
+    /// summed length of staged chunks at indices >= `snap`. Zero-copy: the
+    /// chunks live in `staged` from prior `push`es; no scratch buffer.
+    /// On error: rewinds `staged` to `snap` and returns `Err`.
+    /// On success: commits to the backing region and rewinds to `snap`.
+    fn write_bytes_iter(
+        &self,
+        addr: u16,
+        staged: &mut StagedWrites,
+        snap: &Snapshot,
+    ) -> Result<(), Error>
+    where
+        Self: Sized,
+    {
+        router_write_bytes_iter(self, addr, staged, snap)
     }
 
     fn stage_bytes(&self, addr: u16, src: &[u8], staged: &mut StagedWrites) -> Result<(), Error>
     where
         Self: Sized,
     {
-        router_stage_bytes(self, addr, src, staged)
+        let snap = staged.snapshot();
+        staged.push(addr, src)?;
+        self.stage_bytes_iter(addr, staged, &snap)
+    }
+
+    /// Validate (without committing) a write to `[addr, addr+total)` where
+    /// `total` is the summed length of staged chunks at indices >= `snap`.
+    /// On error: rewinds `staged` to `snap`.
+    /// On success: chunks remain staged for a later `commit_staged`.
+    /// Zero-copy: chunks live in `staged` from prior `push`es.
+    fn stage_bytes_iter(
+        &self,
+        addr: u16,
+        staged: &mut StagedWrites,
+        snap: &Snapshot,
+    ) -> Result<(), Error>
+    where
+        Self: Sized,
+    {
+        router_stage_bytes_iter(self, addr, staged, snap)
     }
 
     fn commit_staged(&self, staged: &mut StagedWrites)
@@ -55,7 +101,7 @@ struct RegionRef {
     def: &'static RegionDesc,
 }
 
-fn region_for(router: &dyn Router, addr: u16, end: usize) -> Option<RegionRef> {
+fn region_for<R: Router>(router: &R, addr: u16, end: usize) -> Option<RegionRef> {
     let def = router
         .regions()
         .iter()
@@ -70,72 +116,247 @@ fn region_for(router: &dyn Router, addr: u16, end: usize) -> Option<RegionRef> {
 /// Reads are memory-like: bytes inside any region's gap (between
 /// blocks, inside a block, or past the last block) AND bytes outside every
 /// region come back as 0. Only writes treat unmapped addresses as errors.
-pub(crate) fn router_read_bytes(
-    router: &dyn Router,
+///
+/// Implemented atop [`router_read_iter`]: each `Copy` chunk memcpys from
+/// region storage into `dst`, each `Zero` chunk fills the corresponding
+/// run with zeros. The iterator partitions `[addr, addr+dst.len())` so the
+/// chunk payloads tile `dst` exactly once.
+pub(crate) fn router_read_bytes<R: Router + ?Sized>(
+    router: &R,
     addr: u16,
     dst: &mut [u8],
 ) -> Result<(), Error> {
-    if dst.is_empty() {
-        return Ok(());
-    }
-    dst.fill(0);
-    let req_lo = addr as usize;
-    let req_hi = req_lo + dst.len();
-    for region in router.regions() {
-        let r_lo = region.addr as usize;
-        let r_hi = r_lo + region.size as usize;
-        let lo = req_lo.max(r_lo);
-        let hi = req_hi.min(r_hi);
-        if lo >= hi {
-            continue;
-        }
-        let Some(base) = router.region_base(region) else {
-            continue;
-        };
-        let slice_off = lo - req_lo;
-        let slice_len = hi - lo;
-        // SAFETY: lo..hi ⊆ region.size, so base + (lo - r_lo) and base +
-        // (hi - r_lo) are both in-bounds; descriptor sizes verified at
-        // construction.
-        unsafe {
-            walk_read(
-                base,
-                lo as u16,
-                &mut dst[slice_off..slice_off + slice_len],
-                region.blocks,
-            )?;
+    let mut pos = 0;
+    for chunk in router_read_iter(router, addr, dst.len() as u16) {
+        match chunk {
+            ReadChunk::Copy(src) => {
+                let n = src.len();
+                dst[pos..pos + n].copy_from_slice(src);
+                pos += n;
+            }
+            ReadChunk::Zero(n) => {
+                let n = n as usize;
+                dst[pos..pos + n].fill(0);
+                pos += n;
+            }
         }
     }
     Ok(())
 }
 
-pub(crate) fn router_stage_bytes(
-    router: &dyn Router,
+/// One run of consecutive bytes from the descriptor walk: either a slice
+/// borrowed from region storage (`Copy`), or a phantom span (`Zero`) the
+/// caller emits as `n` zero bytes. See [`Router::read_iter`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum ReadChunk<'a> {
+    Copy(&'a [u8]),
+    Zero(u16),
+}
+
+/// Yields the next descriptor segment of the request range. State holds
+/// region/block/field cursors and the cached region base; advances
+/// monotonically through `req_lo`. See [`Router::read_iter`].
+pub struct ReadIter<'a, R: Router + ?Sized> {
+    router: &'a R,
+    req_lo: u32,
+    req_hi: u32,
+    region_idx: usize,
+    block_idx: usize,
+    field_idx: usize,
+    /// Cached `region_base()` for `regions()[region_idx]`. `Some(None)` means
+    /// the region descriptor has no backing storage (treated as all zeros);
+    /// `None` means "not yet resolved for current region_idx".
+    region_base: Option<Option<*const u8>>,
+}
+
+pub(crate) fn router_read_iter<R: Router + ?Sized>(
+    router: &R,
     addr: u16,
-    src: &[u8],
+    len: u16,
+) -> ReadIter<'_, R> {
+    let req_lo = addr as u32;
+    let req_hi = req_lo + len as u32;
+    ReadIter {
+        router,
+        req_lo,
+        req_hi,
+        region_idx: 0,
+        block_idx: 0,
+        field_idx: 0,
+        region_base: None,
+    }
+}
+
+impl<'a, R: Router + ?Sized> Iterator for ReadIter<'a, R> {
+    type Item = ReadChunk<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let regions = self.router.regions();
+        loop {
+            if self.req_lo >= self.req_hi {
+                return None;
+            }
+            // Past all regions: remaining range is phantom.
+            let Some(region) = regions.get(self.region_idx).copied() else {
+                let len = (self.req_hi - self.req_lo) as u16;
+                self.req_lo = self.req_hi;
+                return Some(ReadChunk::Zero(len));
+            };
+            let r_lo = region.addr as u32;
+            let r_hi = r_lo + region.size as u32;
+            if r_hi <= self.req_lo {
+                self.advance_region();
+                continue;
+            }
+            if r_lo > self.req_lo {
+                // Gap before this region.
+                let end = r_lo.min(self.req_hi);
+                let len = (end - self.req_lo) as u16;
+                self.req_lo = end;
+                return Some(ReadChunk::Zero(len));
+            }
+            // req_lo ∈ [r_lo, r_hi). Resolve the region base lazily.
+            let base = *self
+                .region_base
+                .get_or_insert_with(|| self.router.region_base(region).map(|p| p as *const u8));
+            let Some(base) = base else {
+                // Region has no backing storage; emit Zero for its overlap.
+                let end = r_hi.min(self.req_hi);
+                let len = (end - self.req_lo) as u16;
+                self.req_lo = end;
+                self.advance_region();
+                return Some(ReadChunk::Zero(len));
+            };
+            // Walk blocks.
+            let Some(block) = region.blocks.get(self.block_idx).copied() else {
+                // Past last block: trailing gap inside this region.
+                let end = r_hi.min(self.req_hi);
+                let len = (end - self.req_lo) as u16;
+                self.req_lo = end;
+                self.advance_region();
+                return Some(ReadChunk::Zero(len));
+            };
+            let b_lo = block.addr as u32;
+            let b_hi = b_lo + block.size as u32;
+            if b_hi <= self.req_lo {
+                self.block_idx += 1;
+                self.field_idx = 0;
+                continue;
+            }
+            if b_lo > self.req_lo {
+                // Inter-block gap.
+                let end = b_lo.min(self.req_hi).min(r_hi);
+                let len = (end - self.req_lo) as u16;
+                self.req_lo = end;
+                return Some(ReadChunk::Zero(len));
+            }
+            // Walk fields.
+            let Some(field) = block.fields.get(self.field_idx).copied() else {
+                // Past last field: trailing intra-block gap.
+                let end = b_hi.min(self.req_hi);
+                let len = (end - self.req_lo) as u16;
+                self.req_lo = end;
+                self.block_idx += 1;
+                self.field_idx = 0;
+                return Some(ReadChunk::Zero(len));
+            };
+            let f_lo = field.addr as u32;
+            let f_hi = f_lo + field.size as u32;
+            if f_hi <= self.req_lo {
+                self.field_idx += 1;
+                continue;
+            }
+            if f_lo > self.req_lo {
+                // Inter-field gap inside block.
+                let end = f_lo.min(self.req_hi).min(b_hi);
+                let len = (end - self.req_lo) as u16;
+                self.req_lo = end;
+                return Some(ReadChunk::Zero(len));
+            }
+            // req_lo ∈ [f_lo, f_hi). Yield Copy (Ro/Rw) or Zero (Reserved).
+            let end = f_hi.min(self.req_hi).min(b_hi);
+            let chunk_len = (end - self.req_lo) as u16;
+            self.req_lo = end;
+            self.field_idx += if end >= f_hi { 1 } else { 0 };
+            match field.access {
+                Access::Reserved => return Some(ReadChunk::Zero(chunk_len)),
+                Access::Ro | Access::Rw => {
+                    let struct_off = block.struct_offset as usize
+                        + field.struct_offset as usize
+                        + ((end - chunk_len as u32) - f_lo) as usize;
+                    // SAFETY: `struct_off + chunk_len` ≤ block.size ≤ region.size, which
+                    // is `size_of` the backing region struct; descriptors are construction-
+                    // verified. Read-side aliasing follows the existing Router contract.
+                    let slice = unsafe {
+                        core::slice::from_raw_parts(base.add(struct_off), chunk_len as usize)
+                    };
+                    return Some(ReadChunk::Copy(slice));
+                }
+            }
+        }
+    }
+}
+
+impl<R: Router + ?Sized> ReadIter<'_, R> {
+    #[inline]
+    fn advance_region(&mut self) {
+        self.region_idx += 1;
+        self.block_idx = 0;
+        self.field_idx = 0;
+        self.region_base = None;
+    }
+}
+
+pub(crate) fn router_stage_bytes_iter<R: Router>(
+    router: &R,
+    addr: u16,
     staged: &mut StagedWrites,
+    snap: &Snapshot,
 ) -> Result<(), Error> {
-    if src.is_empty() {
+    let total: usize = staged.iter_from(snap).map(|(_, d)| d.len()).sum();
+    if total == 0 {
         return Ok(());
     }
-    let end = (addr as usize)
-        .checked_add(src.len())
-        .ok_or(Error::OutOfRange)?;
-    let r = region_for(router, addr, end).ok_or(Error::OutOfRange)?;
-    let snap = staged.snapshot();
-    let result = stage_write(addr, src, r.def.blocks, staged)
-        .and_then(|()| run_field_validators(router, staged, snap, addr, src.len(), r.def.blocks))
-        .and_then(|()| run_block_validators(router, staged, snap, addr, src.len(), r.def.blocks))
-        .and_then(|()| run_region_validators(router, staged, snap, r.def.validators));
+    let end = match (addr as usize).checked_add(total) {
+        Some(e) => e,
+        None => {
+            staged.rewind_to(*snap);
+            return Err(Error::OutOfRange);
+        }
+    };
+    let r = match region_for(router, addr, end) {
+        Some(r) => r,
+        None => {
+            staged.rewind_to(*snap);
+            return Err(Error::OutOfRange);
+        }
+    };
+    let result = walk_fields(addr, total, r.def.blocks, true, |_, _, _, _| {})
+        .and_then(|()| run_field_validators(router, staged, *snap, addr, total, r.def.blocks))
+        .and_then(|()| run_block_validators(router, staged, *snap, addr, total, r.def.blocks))
+        .and_then(|()| run_region_validators(router, staged, *snap, r.def.validators));
     if result.is_err() {
-        staged.rewind_to(snap);
+        staged.rewind_to(*snap);
     }
     result
 }
 
+pub(crate) fn router_write_bytes_iter<R: Router>(
+    router: &R,
+    addr: u16,
+    staged: &mut StagedWrites,
+    snap: &Snapshot,
+) -> Result<(), Error> {
+    router_stage_bytes_iter(router, addr, staged, snap)?;
+    // SAFETY: caller upholds Router's single-writer contract.
+    unsafe { commit_staged_range(router, staged, snap) };
+    staged.rewind_to(*snap);
+    Ok(())
+}
+
 /// SAFETY: caller holds the region's single-writer guarantee.
-pub(crate) unsafe fn commit_staged_range(
-    router: &dyn Router,
+pub(crate) unsafe fn commit_staged_range<R: Router>(
+    router: &R,
     staged: &StagedWrites,
     snap: &Snapshot,
 ) {
@@ -238,47 +459,6 @@ fn walk_fields(
         return Err(Error::AccessError);
     }
     Ok(())
-}
-
-unsafe fn walk_read(
-    region_base: *const u8,
-    abs_start: u16,
-    dst: &mut [u8],
-    blocks: &[BlockDesc],
-) -> Result<(), Error> {
-    dst.fill(0);
-    let dst_ptr = dst.as_mut_ptr();
-    walk_fields(
-        abs_start,
-        dst.len(),
-        blocks,
-        false,
-        |access, struct_off, dst_pos, chunk_len| unsafe {
-            match access {
-                Access::Reserved => {
-                    // Already zeroed by dst.fill(0) above.
-                }
-                Access::Ro | Access::Rw => {
-                    core::ptr::copy_nonoverlapping(
-                        region_base.add(struct_off),
-                        dst_ptr.add(dst_pos),
-                        chunk_len,
-                    );
-                }
-            }
-        },
-    )
-}
-
-/// Validate that `src` lies entirely in RW fields with no gaps; stage as one entry.
-pub(crate) fn stage_write(
-    abs_addr: u16,
-    src: &[u8],
-    blocks: &[BlockDesc],
-    staged: &mut StagedWrites,
-) -> Result<(), Error> {
-    walk_fields(abs_addr, src.len(), blocks, true, |_, _, _, _| {})?;
-    staged.push(abs_addr, src)
 }
 
 /// SAFETY: `region_base` points to the matching region struct; `[abs_addr, abs_addr+data.len())`
