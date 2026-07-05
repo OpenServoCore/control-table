@@ -6,7 +6,7 @@ pub trait RegionStorage<R: Region> {
     fn with_mut<T>(&self, f: impl FnOnce(&mut R) -> T) -> T;
 }
 
-/// Raw-pointer access for Router's memcpy dispatch path.
+/// Raw-pointer access to the region, for callers that copy bytes in place.
 ///
 /// # Safety
 /// Impls must return a valid, non-null, aligned pointer to `R` that remains
