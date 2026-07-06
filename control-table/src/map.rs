@@ -1,4 +1,3 @@
-use crate::rules::Rule;
 use crate::stage::{Snapshot, StagedWrites};
 use crate::{Error, ValidationKind};
 
@@ -22,15 +21,18 @@ pub trait RegisterMap {
 pub struct SectionMeta {
     pub base: u16,
     pub size: u16,
-    /// Sorted by offset; offsets absolute and inside the section.
-    pub rules: &'static [Rule],
+    /// Straight-line validator for this section: given the pending write range
+    /// `[lo, hi)`, re-checks every validated field the range overlaps and
+    /// returns the field's `ValidationKind` on the first failure. Emitted by
+    /// the Section derive; the interpreter it replaced is gone.
+    pub check: fn(&View, usize, usize) -> Result<(), Error>,
     /// Byte offset of a lock register: when it reads nonzero (through the
     /// overlay), writes into this section fail with `ValidationError(Locked)`.
     pub write_lock: Option<u16>,
 }
 
 /// Live base pointer + size plus one pending `(addr, bytes)` overlay, so a
-/// rule sees the value about to be committed on top of live storage.
+/// check sees the value about to be committed on top of live storage.
 pub struct View<'a> {
     base: *const u8,
     size: usize,
@@ -38,34 +40,55 @@ pub struct View<'a> {
     overlay: &'a [u8],
 }
 
-impl View<'_> {
-    pub fn read_into(&self, addr: u16, dst: &mut [u8]) -> Result<(), Error> {
+impl<'a> View<'a> {
+    /// Build a view over `[base, base+size)` with one pending overlay of
+    /// `overlay` bytes starting at `overlay_addr`.
+    ///
+    /// # Safety
+    /// `base` must point to `size` valid bytes that outlive the view; the caller
+    /// upholds `RegisterMap`'s single-writer contract for shared reads.
+    pub fn new(base: *const u8, size: usize, overlay_addr: u16, overlay: &'a [u8]) -> View<'a> {
+        View {
+            base,
+            size,
+            overlay_addr,
+            overlay,
+        }
+    }
+
+    /// Load `[addr, addr+len)` (`len <= 4`) into a `[u8; 4]` as little-endian
+    /// bytes, taking each byte from the pending overlay where it lands inside
+    /// `[overlay_addr, overlay_addr+overlay.len())` and from live storage
+    /// otherwise. Returns `OutOfRange` when `[addr, addr+len)` leaves the map.
+    /// Bounds-checked once up front; the per-byte picks then need no further
+    /// checks. Bytes past `len` in the returned array are zero.
+    #[inline(always)]
+    pub fn read_fixed(&self, addr: u16, len: usize) -> Result<[u8; 4], Error> {
         let lo = addr as usize;
-        let hi = match lo.checked_add(dst.len()) {
+        let hi = match lo.checked_add(len) {
             Some(h) => h,
             None => return Err(Error::OutOfRange),
         };
         if hi > self.size {
             return Err(Error::OutOfRange);
         }
-        if dst.is_empty() {
-            return Ok(());
-        }
-        // SAFETY: `[lo, hi)` lies in `size` bytes of live storage; the caller
-        // upholds RegisterMap's single-writer contract, so this shared read
-        // does not race a commit.
-        let live = unsafe { core::slice::from_raw_parts(self.base.add(lo), dst.len()) };
-        dst.copy_from_slice(live);
         let o_lo = self.overlay_addr as usize;
         let o_hi = o_lo + self.overlay.len();
-        let p_lo = lo.max(o_lo);
-        let p_hi = hi.min(o_hi);
-        if p_lo < p_hi {
-            let d = p_lo - lo;
-            let s = p_lo - o_lo;
-            dst[d..d + (p_hi - p_lo)].copy_from_slice(&self.overlay[s..s + (p_hi - p_lo)]);
+        let mut out = [0u8; 4];
+        for (i, slot) in out.iter_mut().take(len).enumerate() {
+            let a = lo + i;
+            *slot = if a >= o_lo && a < o_hi {
+                // `a - o_lo < overlay.len()` by the bounds above; get keeps the
+                // never-panic contract regardless.
+                self.overlay.get(a - o_lo).copied().unwrap_or(0)
+            } else {
+                // SAFETY: `a < hi <= size` bytes of live storage; the caller
+                // upholds RegisterMap's single-writer contract, so this shared
+                // read does not race a commit.
+                unsafe { *self.base.add(a) }
+            };
         }
-        Ok(())
+        Ok(out)
     }
 }
 
@@ -84,39 +107,46 @@ fn validate<M: RegisterMap + ?Sized>(m: &M, addr: u16, src: &[u8]) -> Result<(),
     if hi > M::SIZE {
         return Err(Error::OutOfRange);
     }
-    for i in lo..hi {
-        let w = M::WRITABLE.get(i / 32).copied().unwrap_or(0);
-        if ((w >> (i % 32)) & 1) == 0 {
+    // Writable-mask check a word at a time: interior words must equal `!0`; the
+    // (up to two) edge words test only their covered bit-spans. `src` is non-
+    // empty here, so `hi - 1` never underflows.
+    let first = lo / 32;
+    let last = (hi - 1) / 32;
+    for wi in first..=last {
+        let word_lo = wi * 32;
+        let start_bit = lo.saturating_sub(word_lo);
+        let end_bit = (hi - word_lo).min(32);
+        // u32 shifts only — a runtime u64 shift is an __ashldi3 libcall on
+        // RV32E. `start_bit < 32` always; branch on the one amount that would
+        // overflow a u32 shift.
+        let covered = if end_bit == 32 {
+            !0u32
+        } else {
+            (1u32 << end_bit) - 1
+        };
+        let mask = covered & !((1u32 << start_bit) - 1);
+        let w = M::WRITABLE.get(wi).copied().unwrap_or(0);
+        if (w & mask) != mask {
             return Err(Error::AccessError);
         }
     }
 
-    let view = View {
-        base: m.base() as *const u8,
-        size: M::SIZE,
-        overlay_addr: addr,
-        overlay: src,
-    };
+    let view = View::new(m.base() as *const u8, M::SIZE, addr, src);
 
-    // Rules across every overlapping section first, so a bad value in a locked
+    // Checks across every overlapping section first, so a bad value in a locked
     // section reports its own kind (e.g. Enum), not Locked.
     for sec in M::SECTIONS {
         if !overlaps(sec.base as usize, sec.size as usize, lo, hi) {
             continue;
         }
-        for rule in sec.rules {
-            if overlaps(rule.offset as usize, rule.width as usize, lo, hi) {
-                rule.eval(&view)?;
-            }
-        }
+        (sec.check)(&view, lo, hi)?;
     }
     for sec in M::SECTIONS {
         if !overlaps(sec.base as usize, sec.size as usize, lo, hi) {
             continue;
         }
         if let Some(lock) = sec.write_lock {
-            let mut b = [0u8; 1];
-            view.read_into(lock, &mut b)?;
+            let b = view.read_fixed(lock, 1)?;
             if b[0] != 0 {
                 return Err(Error::ValidationError(ValidationKind::Locked));
             }
