@@ -1,10 +1,10 @@
 use crate::Error;
 
-/// Total staging buffer for staged write data, in bytes. Must fit the
-/// largest single write the caller stages. Override with
-/// `CONTROL_TABLE_STAGE_DATA_CAP`. Staged writes share this budget until a
-/// commit.
-pub const STAGE_DATA_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_DATA_CAP"), 128);
+/// Total staging buffer for pending write data, in bytes. Every write stages
+/// here before it is committed, so the cap must fit the largest single write
+/// the caller stages plus whatever staged writes are still pending. Override
+/// with `CONTROL_TABLE_STAGE_DATA_CAP`.
+pub const STAGE_DATA_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_DATA_CAP"), 256);
 
 /// Max number of staged entries before a commit. Override with
 /// `CONTROL_TABLE_STAGE_ENTRY_CAP`.
@@ -40,8 +40,8 @@ pub(crate) struct StagedEntry {
     data_off: u16,
 }
 
-/// Caller-held transaction handle. Hand to `rewind_to` to discard pushes
-/// since capture, or to `iter_from` to walk them. Nesting is free — each
+/// Caller-held transaction handle. Hand to `revert_to` to discard pushes
+/// since capture, or to `iter_from` to walk them. Nesting is free -- each
 /// caller holds its own.
 #[derive(Copy, Clone)]
 pub struct Snapshot {
@@ -88,23 +88,35 @@ impl StagedWrites {
         }
     }
 
-    pub fn rewind_to(&mut self, snap: Snapshot) {
+    /// Discard everything pushed since `snap`. Infallible: truncation only.
+    pub fn revert_to(&mut self, snap: &Snapshot) {
         self.data.truncate(snap.data as usize);
         self.entries.truncate(snap.entries as usize);
     }
 
     pub fn push(&mut self, addr: u16, src: &[u8]) -> Result<(), Error> {
+        self.push_split(addr, src, &[])
+    }
+
+    /// As [`push`](Self::push) but with the source split across the ring seam:
+    /// `head` then `tail` land contiguously in one staged entry.
+    pub fn push_split(&mut self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
         let data_off = self.data.len();
-        if data_off + src.len() > STAGE_DATA_CAP {
+        let total = head.len() + tail.len();
+        if data_off + total > STAGE_DATA_CAP {
             return Err(Error::StagingFull);
         }
         self.data
-            .extend_from_slice(src)
+            .extend_from_slice(head)
             .map_err(|_| Error::StagingFull)?;
+        self.data.extend_from_slice(tail).map_err(|_| {
+            self.data.truncate(data_off);
+            Error::StagingFull
+        })?;
         self.entries
             .push(StagedEntry {
                 addr,
-                len: src.len() as u16,
+                len: total as u16,
                 data_off: data_off as u16,
             })
             .map_err(|_| {
@@ -112,6 +124,11 @@ impl StagedWrites {
                 Error::StagingFull
             })?;
         Ok(())
+    }
+
+    /// Walk every staged entry, oldest first.
+    pub fn iter_all(&self) -> impl Iterator<Item = (u16, &[u8])> + '_ {
+        self.iter_from(&Snapshot::ZERO)
     }
 
     pub fn iter_from(&self, snap: &Snapshot) -> impl Iterator<Item = (u16, &[u8])> + '_ {

@@ -22,14 +22,15 @@ enum CmpOp {
 }
 
 impl CmpOp {
-    fn op_tokens(self) -> TokenStream2 {
+    /// The matching `control_table::rules::OP_*` const, as a path token.
+    fn const_tokens(self) -> TokenStream2 {
         match self {
-            CmpOp::Lt => quote!(<),
-            CmpOp::Le => quote!(<=),
-            CmpOp::Gt => quote!(>),
-            CmpOp::Ge => quote!(>=),
-            CmpOp::Eq => quote!(==),
-            CmpOp::Ne => quote!(!=),
+            CmpOp::Lt => quote!(::control_table::rules::OP_LT),
+            CmpOp::Le => quote!(::control_table::rules::OP_LE),
+            CmpOp::Gt => quote!(::control_table::rules::OP_GT),
+            CmpOp::Ge => quote!(::control_table::rules::OP_GE),
+            CmpOp::Eq => quote!(::control_table::rules::OP_EQ),
+            CmpOp::Ne => quote!(::control_table::rules::OP_NE),
         }
     }
 }
@@ -64,7 +65,7 @@ struct HookBinding<'a> {
 pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let struct_ty = &input.ident;
 
-    check_repr(&input.attrs, struct_ty.span())?;
+    crate::common::check_repr(&input.attrs, struct_ty.span(), "Block")?;
 
     let Data::Struct(s) = &input.data else {
         return Err(syn::Error::new(
@@ -82,7 +83,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     let hooks_trait = parse_block_attrs(&input.attrs)?;
 
-    let mut field_checks: Vec<TokenStream2> = Vec::new();
+    let mut cmp_rules: Vec<TokenStream2> = Vec::new();
+    let mut allowed_rules: Vec<TokenStream2> = Vec::new();
     let mut writable: Vec<TokenStream2> = Vec::new();
     let mut size_terms: Vec<TokenStream2> = Vec::new();
     let mut new_inits: Vec<TokenStream2> = Vec::new();
@@ -124,41 +126,28 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         let rel_addr = quote!(::core::mem::offset_of!(#struct_ty, #name) as u16);
 
         if !is_ro {
-            let mut body: Vec<TokenStream2> = Vec::new();
-
             if let Some(allowed) = auto_enum_allowed(ty) {
-                body.push(quote! {
-                    let __e = view.read_fixed(f_lo as u16, 1)?;
-                    if !#allowed.contains(&__e[0]) {
-                        return ::core::result::Result::Err(
-                            ::control_table::Error::ValidationError(
-                                ::control_table::ValidationKind::Enum));
-                    }
+                allowed_rules.push(quote! {
+                    ::control_table::rules::AllowedRule { addr: #rel_addr, allowed: #allowed }
                 });
             }
 
             if !attrs.compares.is_empty() {
                 let (width, signed) = cmp_width_signed(ty)?;
                 let abs = attrs.abs && signed;
-                let lhs = widened_load(&quote!(f_lo as u16), width, signed);
                 for (op, expr) in &attrs.compares {
-                    let op_tok = op.op_tokens();
-                    let rhs = build_rhs_load(expr, width, signed);
-                    body.push(emit_compare(&lhs, &rhs, &op_tok, abs, width));
+                    let op_const = op.const_tokens();
+                    let (is_reg, val) = build_rule_val(expr);
+                    let spec = if is_reg {
+                        quote!(::control_table::rules::spec(#width, #signed, #abs, #op_const)
+                            | ::control_table::rules::SPEC_RHS_REG)
+                    } else {
+                        quote!(::control_table::rules::spec(#width, #signed, #abs, #op_const))
+                    };
+                    cmp_rules.push(quote! {
+                        ::control_table::rules::CmpRule { addr: #rel_addr, spec: #spec, val: #val }
+                    });
                 }
-            }
-
-            if !body.is_empty() {
-                field_checks.push(quote! {
-                    {
-                        let f_lo = base as usize
-                            + ::core::mem::offset_of!(#struct_ty, #name);
-                        let f_hi = f_lo + ::core::mem::size_of::<#ty>();
-                        if f_lo < hi && f_hi > lo {
-                            #(#body)*
-                        }
-                    }
-                });
             }
 
             writable.push(quote!((#rel_addr, ::core::mem::size_of::<#ty>() as u16)));
@@ -169,29 +158,25 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     }
 
     let n_writable = writable.len();
-    let meta_macro = Ident::new(&flat_meta_macro_name(struct_ty), struct_ty.span());
+    let n_cmp = cmp_rules.len();
+    let n_allowed = allowed_rules.len();
+    let meta_macro = Ident::new(
+        &crate::common::flat_meta_macro_name(struct_ty),
+        struct_ty.span(),
+    );
     let hooks_emit = build_hooks_emit(struct_ty, &hook_bindings);
-
-    // Empty-body blocks still emit `ct_check` so the Section derive can call it
-    // uniformly; underscore-prefix the args to keep them warning-free.
-    let check_args = if field_checks.is_empty() {
-        quote!(_view: &::control_table::View, _lo: usize, _hi: usize, _base: u16)
-    } else {
-        quote!(view: &::control_table::View, lo: usize, hi: usize, base: u16)
-    };
 
     Ok(quote! {
         impl #struct_ty {
             pub const CT_SIZE: u16 = ::core::mem::size_of::<Self>() as u16;
             pub const CT_WRITABLE: [(u16, u16); #n_writable] = [#(#writable),*];
 
-            #[doc(hidden)]
-            pub fn ct_check(
-                #check_args,
-            ) -> ::core::result::Result<(), ::control_table::Error> {
-                #(#field_checks)*
-                ::core::result::Result::Ok(())
-            }
+            // Block-relative rule descriptors; the Section derive rebases `addr`
+            // into table-absolute form (register RHS addrs are already absolute).
+            pub const CT_CMP_RULES: [::control_table::rules::CmpRule; #n_cmp] =
+                [#(#cmp_rules),*];
+            pub const CT_ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] =
+                [#(#allowed_rules),*];
         }
 
         #[allow(clippy::new_without_default)]
@@ -320,40 +305,6 @@ fn resolve_hook_path(hook: &Path, block_trait: Option<&Path>) -> syn::Result<(Pa
     }
 }
 
-fn check_repr(attrs: &[Attribute], struct_span: proc_macro2::Span) -> syn::Result<()> {
-    let mut has_c = false;
-    for a in attrs {
-        if !a.path().is_ident("repr") {
-            continue;
-        }
-        a.parse_nested_meta(|m| {
-            if m.path.is_ident("C") {
-                has_c = true;
-                Ok(())
-            } else if m.path.is_ident("packed") {
-                if m.input.peek(syn::token::Paren) {
-                    let _: proc_macro2::Group = m.input.parse()?;
-                }
-                Err(m.error("Block derive forbids #[repr(packed)] (unaligned reads + offset_of are unsound)"))
-            } else if m.path.is_ident("align") {
-                if m.input.peek(syn::token::Paren) {
-                    let _: proc_macro2::Group = m.input.parse()?;
-                }
-                Ok(())
-            } else {
-                Err(m.error("Block derive requires #[repr(C)] and forbids alternate reprs"))
-            }
-        })?;
-    }
-    if !has_c {
-        return Err(syn::Error::new(
-            struct_span,
-            "Block derive requires #[repr(C)]",
-        ));
-    }
-    Ok(())
-}
-
 fn parse_block_attrs(attrs: &[Attribute]) -> syn::Result<Option<Path>> {
     let mut hooks_trait = None;
     for attr in attrs {
@@ -454,23 +405,16 @@ fn auto_enum_allowed(ty: &Type) -> Option<TokenStream2> {
     Some(quote!(<#path as ::control_table::HasAllowed>::ALLOWED))
 }
 
+/// The integer primitives the derive recognizes: zero-initialized in the
+/// generated `new()` ([`default_init_for_type`]) and, with f32/f64, the set that
+/// carries no auto-enum rule ([`is_primitive`]). One list so a new width can't be
+/// added to one consumer and forgotten in the other.
+const PRIMITIVE_INTS: &[&str] = &[
+    "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "usize", "isize",
+];
+
 fn is_primitive(name: &str) -> bool {
-    matches!(
-        name,
-        "u8" | "u16"
-            | "u32"
-            | "u64"
-            | "u128"
-            | "i8"
-            | "i16"
-            | "i32"
-            | "i64"
-            | "i128"
-            | "f32"
-            | "f64"
-            | "usize"
-            | "isize"
-    )
+    PRIMITIVE_INTS.contains(&name) || matches!(name, "f32" | "f64")
 }
 
 /// `(width, signed)` for a Cmp rule; errors on u32/arrays/other (no wider Cmp).
@@ -493,78 +437,17 @@ fn cmp_width_signed(ty: &Type) -> syn::Result<(u8, bool)> {
     ))
 }
 
-/// Emits an `i32`-valued expression loading `[addr, addr+width)` from the view
-/// and widening it exactly as the old interpreter's `read_widened` did (pinned
-/// per-width sign extension). `addr` is a `u16` expression.
-fn widened_load(addr: &TokenStream2, width: u8, signed: bool) -> TokenStream2 {
-    let conv = match (width, signed) {
-        (1, false) => quote!(__b[0] as i32),
-        (1, true) => quote!(__b[0] as i8 as i32),
-        (2, false) => quote!(u16::from_le_bytes([__b[0], __b[1]]) as i32),
-        (2, true) => quote!(i16::from_le_bytes([__b[0], __b[1]]) as i32),
-        _ => quote!(i32::from_le_bytes(__b)),
-    };
-    quote!({ let __b = view.read_fixed(#addr, #width as usize)?; #conv })
-}
-
-/// RHS of a compare as an `i32`-valued expression: a `&path` reference loads the
-/// referenced register widened the SAME way as the LHS (same width+signedness —
-/// pinned); any other expression is the immediate `as i32`.
-fn build_rhs_load(expr: &Expr, width: u8, signed: bool) -> TokenStream2 {
+/// RHS of a compare as `(is_reg, val_bits)` for a `CmpRule`: a `&path`
+/// reference names another register (its addr const is already table-absolute,
+/// widened by the helper to the LHS width+signedness -- pinned); any other
+/// expression is the immediate's `i32` bits.
+fn build_rule_val(expr: &Expr) -> (bool, TokenStream2) {
     if let Expr::Reference(r) = expr {
         let inner = &r.expr;
-        widened_load(&quote!(#inner), width, signed)
+        (true, quote!((#inner) as u32))
     } else {
-        quote!(((#expr) as i32))
+        (false, quote!(((#expr) as i32) as u32))
     }
-}
-
-/// A single straight-line compare: bind LHS/RHS, apply saturating-abs to both
-/// (only when the field is signed and `abs` is set — mirrors the old eval), then
-/// `Err(Compare)` unless the comparison holds.
-fn emit_compare(
-    lhs: &TokenStream2,
-    rhs: &TokenStream2,
-    op: &TokenStream2,
-    abs: bool,
-    width: u8,
-) -> TokenStream2 {
-    let fail = quote! {
-        return ::core::result::Result::Err(
-            ::control_table::Error::ValidationError(
-                ::control_table::ValidationKind::Compare));
-    };
-    if abs {
-        let sat_max = match width {
-            1 => quote!(i8::MAX as i32),
-            2 => quote!(i16::MAX as i32),
-            _ => quote!(i32::MAX),
-        };
-        quote! {
-            {
-                let __a = #lhs.saturating_abs().min(#sat_max);
-                let __r = #rhs.saturating_abs().min(#sat_max);
-                if !(__a #op __r) { #fail }
-            }
-        }
-    } else {
-        quote! {
-            {
-                let __a = #lhs;
-                let __r = #rhs;
-                if !(__a #op __r) { #fail }
-            }
-        }
-    }
-}
-
-/// `__flat_meta_<crate>_<Block>` — the `<crate>` prefix prevents name collisions
-/// at the consumer's crate root when two crates each derive a block with the
-/// same name. The Section derive must compute the same name for its invocation.
-fn flat_meta_macro_name(struct_ty: &Ident) -> String {
-    let crate_name = std::env::var("CARGO_CRATE_NAME").unwrap_or_default();
-    let crate_part = crate_name.replace('-', "_");
-    format!("__flat_meta_{crate_part}_{struct_ty}")
 }
 
 /// Type-driven default for the auto-emitted `new()`. Primitives get their
@@ -583,20 +466,7 @@ pub(crate) fn default_init_for_type(ty: &Type) -> TokenStream2 {
         if name == "bool" {
             return quote!(false);
         }
-        if matches!(
-            name.as_str(),
-            "u8" | "u16"
-                | "u32"
-                | "u64"
-                | "u128"
-                | "i8"
-                | "i16"
-                | "i32"
-                | "i64"
-                | "i128"
-                | "usize"
-                | "isize"
-        ) {
+        if PRIMITIVE_INTS.contains(&name.as_str()) {
             return quote!(0);
         }
         if matches!(name.as_str(), "f32" | "f64") {

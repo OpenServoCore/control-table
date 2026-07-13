@@ -12,7 +12,7 @@ struct TableAttrs {
 pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let table_ty = &input.ident;
 
-    check_repr(&input.attrs, table_ty.span())?;
+    crate::common::check_repr(&input.attrs, table_ty.span(), "Table")?;
 
     let Data::Struct(s) = &input.data else {
         return Err(syn::Error::new(
@@ -47,7 +47,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         new_inits.push(quote!(#name: #init));
         size_terms.push(quote!(::core::mem::size_of::<#ty>()));
 
-        if parse_field_skip(&field.attrs)? {
+        if crate::common::parse_field_skip(&field.attrs, "ct_table")? {
             continue;
         }
         sec_tys.push(ty);
@@ -78,17 +78,53 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
+    // Per-section index range into the table-level rule arrays: start is the
+    // cumulative rule count of preceding sections (section declaration order).
     let section_metas: Vec<TokenStream2> = sec_tys
         .iter()
-        .map(|ty| {
+        .enumerate()
+        .map(|(i, ty)| {
+            let cmp_pre = &sec_tys[..i];
+            let allowed_pre = &sec_tys[..i];
             quote! {
                 ::control_table::map::SectionMeta {
                     base: <#ty>::BASE,
                     size: <#ty>::SECTION_SIZE,
-                    check: <#ty>::ct_check,
-                    write_lock: <#ty>::WRITE_LOCK,
+                    cmp_rules: {
+                        let start = 0u16 #(+ <#cmp_pre>::CT_CMP_RULES_ABS.len() as u16)*;
+                        (start, start + <#ty>::CT_CMP_RULES_ABS.len() as u16)
+                    },
+                    allowed_rules: {
+                        let start = 0u16 #(+ <#allowed_pre>::CT_ALLOWED_RULES_ABS.len() as u16)*;
+                        (start, start + <#ty>::CT_ALLOWED_RULES_ABS.len() as u16)
+                    },
                 }
             }
+        })
+        .collect();
+
+    let n_cmp = quote!(0 #(+ <#sec_tys>::CT_CMP_RULES_ABS.len())*);
+    let n_allowed = quote!(0 #(+ <#sec_tys>::CT_ALLOWED_RULES_ABS.len())*);
+
+    let cmp_fill: Vec<TokenStream2> = sec_tys
+        .iter()
+        .map(|ty| {
+            crate::common::fill_loop(
+                quote!(<#ty>::CT_CMP_RULES_ABS),
+                quote!(),
+                quote!(out[__n] = src[i];),
+            )
+        })
+        .collect();
+
+    let allowed_fill: Vec<TokenStream2> = sec_tys
+        .iter()
+        .map(|ty| {
+            crate::common::fill_loop(
+                quote!(<#ty>::CT_ALLOWED_RULES_ABS),
+                quote!(),
+                quote!(out[__n] = src[i];),
+            )
         })
         .collect();
 
@@ -120,10 +156,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|ty| quote!((<#ty>::BASE, <#ty>::SECTION_SIZE)))
         .collect();
 
-    let where_clause = match &hooks_bound {
-        Some(path) => quote!(where H: #path),
-        None => quote!(),
-    };
+    let where_clause = crate::common::hooks_where_clause(&hooks_bound);
     let dispatch_args = if dispatch_calls.is_empty() {
         quote!(_abs_addr: u16, _len: u16, _hooks: &mut H)
     } else {
@@ -143,6 +176,22 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 let mut w = [0u32; #words];
                 #(#writable_fill)*
                 w
+            };
+
+            pub const CMP_RULES: [::control_table::rules::CmpRule; #n_cmp] = {
+                let mut out =
+                    [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
+                let mut __n = 0;
+                #(#cmp_fill)*
+                out
+            };
+
+            pub const ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] = {
+                let mut out =
+                    [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
+                let mut __n = 0;
+                #(#allowed_fill)*
+                out
             };
         }
 
@@ -198,6 +247,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             const WRITABLE: &'static [u32] = &#table_ty::WRITABLE_WORDS;
             const SECTIONS: &'static [::control_table::map::SectionMeta] =
                 &[#(#section_metas),*];
+            const CMP_RULES: &'static [::control_table::rules::CmpRule] =
+                &#table_ty::CMP_RULES;
+            const ALLOWED_RULES: &'static [::control_table::rules::AllowedRule] =
+                &#table_ty::ALLOWED_RULES;
             fn base(&self) -> *mut u8 {
                 self.0.get() as *mut u8
             }
@@ -253,40 +306,6 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     })
 }
 
-fn check_repr(attrs: &[Attribute], struct_span: proc_macro2::Span) -> syn::Result<()> {
-    let mut has_c = false;
-    for a in attrs {
-        if !a.path().is_ident("repr") {
-            continue;
-        }
-        a.parse_nested_meta(|m| {
-            if m.path.is_ident("C") {
-                has_c = true;
-                Ok(())
-            } else if m.path.is_ident("packed") {
-                if m.input.peek(syn::token::Paren) {
-                    let _: proc_macro2::Group = m.input.parse()?;
-                }
-                Err(m.error("Table derive forbids #[repr(packed)] (unaligned reads + offset_of are unsound)"))
-            } else if m.path.is_ident("align") {
-                if m.input.peek(syn::token::Paren) {
-                    let _: proc_macro2::Group = m.input.parse()?;
-                }
-                Ok(())
-            } else {
-                Err(m.error("Table derive requires #[repr(C)] and forbids alternate reprs"))
-            }
-        })?;
-    }
-    if !has_c {
-        return Err(syn::Error::new(
-            struct_span,
-            "Table derive requires #[repr(C)]",
-        ));
-    }
-    Ok(())
-}
-
 fn parse_table_attrs(attrs: &[Attribute]) -> syn::Result<TableAttrs> {
     let mut out = TableAttrs::default();
     for attr in attrs {
@@ -309,25 +328,4 @@ fn parse_table_attrs(attrs: &[Attribute]) -> syn::Result<TableAttrs> {
         })?;
     }
     Ok(out)
-}
-
-fn parse_field_skip(attrs: &[Attribute]) -> syn::Result<bool> {
-    let mut skip = false;
-    for attr in attrs {
-        if !attr.path().is_ident("ct_table") {
-            continue;
-        }
-        if matches!(attr.meta, syn::Meta::Path(_)) {
-            continue;
-        }
-        attr.parse_nested_meta(|m| {
-            if m.path.is_ident("skip") {
-                skip = true;
-                Ok(())
-            } else {
-                Err(m.error("unknown ct_table field key (expected `skip`)"))
-            }
-        })?;
-    }
-    Ok(skip)
 }

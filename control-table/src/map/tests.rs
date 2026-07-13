@@ -4,61 +4,44 @@ use core::cell::UnsafeCell;
 
 // --- Basic fixture: checks + a read-only byte, no lock. Hand-written to mirror
 // what the derive emits: enum [0,1]@0, i16 >= 0 @4, u16 < reg(8) @6, i8 |x| <= 5
-// @10, i32 <= 100_000 @12 — each overlap-guarded against the pending range. ---
+// @10, i32 <= 100_000 @12 -- each overlap-guarded against the pending range. ---
 
 const BASIC_SIZE: usize = 16;
 
-fn basic_check(view: &View, lo: usize, hi: usize) -> Result<(), Error> {
-    // enum [0,1] at offset 0.
-    if 0 < hi && 1 > lo {
-        let b = view.read_fixed(0, 1)?;
-        if b[0] > 1 {
-            return Err(Error::ValidationError(ValidationKind::Enum));
-        }
-    }
-    // i16 >= 0 at offset 4.
-    if 4 < hi && 6 > lo {
-        let b = view.read_fixed(4, 2)?;
-        let a = i16::from_le_bytes([b[0], b[1]]) as i32;
-        if a < 0 {
-            return Err(Error::ValidationError(ValidationKind::Compare));
-        }
-    }
-    // u16 < reg(8) at offset 6.
-    if 6 < hi && 8 > lo {
-        let b = view.read_fixed(6, 2)?;
-        let a = u16::from_le_bytes([b[0], b[1]]) as i32;
-        let b = view.read_fixed(8, 2)?;
-        let r = u16::from_le_bytes([b[0], b[1]]) as i32;
-        if a >= r {
-            return Err(Error::ValidationError(ValidationKind::Compare));
-        }
-    }
-    // i8 |x| <= 5 at offset 10.
-    if 10 < hi && 11 > lo {
-        let b = view.read_fixed(10, 1)?;
-        let a = (b[0] as i8 as i32).saturating_abs().min(i8::MAX as i32);
-        let r = 5i32.saturating_abs().min(i8::MAX as i32);
-        if a > r {
-            return Err(Error::ValidationError(ValidationKind::Compare));
-        }
-    }
-    // i32 <= 100_000 at offset 12.
-    if 12 < hi && 16 > lo {
-        let b = view.read_fixed(12, 4)?;
-        let a = i32::from_le_bytes(b);
-        if a > 100_000 {
-            return Err(Error::ValidationError(ValidationKind::Compare));
-        }
-    }
-    Ok(())
-}
+// The same five rules the old `basic_check` encoded, now as flash descriptors:
+// enum [0,1]@0, i16 >= 0 @4, u16 < reg(8) @6, i8 |x| <= 5 @10, i32 <= 100_000 @12.
+const BASIC_ALLOWED_RULES: &[crate::rules::AllowedRule] = &[crate::rules::AllowedRule {
+    addr: 0,
+    allowed: &[0, 1],
+}];
+const BASIC_CMP_RULES: &[crate::rules::CmpRule] = &[
+    crate::rules::CmpRule {
+        addr: 4,
+        spec: crate::rules::spec(2, true, false, crate::rules::OP_GE),
+        val: 0,
+    },
+    crate::rules::CmpRule {
+        addr: 6,
+        spec: crate::rules::spec(2, false, false, crate::rules::OP_LT) | crate::rules::SPEC_RHS_REG,
+        val: 8,
+    },
+    crate::rules::CmpRule {
+        addr: 10,
+        spec: crate::rules::spec(1, true, true, crate::rules::OP_LE),
+        val: 5,
+    },
+    crate::rules::CmpRule {
+        addr: 12,
+        spec: crate::rules::spec(4, true, false, crate::rules::OP_LE),
+        val: 100_000,
+    },
+];
 
 static BASIC_SECTIONS: &[SectionMeta] = &[SectionMeta {
     base: 0,
     size: BASIC_SIZE as u16,
-    check: basic_check,
-    write_lock: None,
+    cmp_rules: (0, 4),
+    allowed_rules: (0, 1),
 }];
 
 // Every byte writable except byte 3 (read-only, mid-range).
@@ -83,6 +66,8 @@ impl RegisterMap for Basic {
     const SIZE: usize = BASIC_SIZE;
     const WRITABLE: &'static [u32] = BASIC_WRITABLE;
     const SECTIONS: &'static [SectionMeta] = BASIC_SECTIONS;
+    const CMP_RULES: &'static [crate::rules::CmpRule] = BASIC_CMP_RULES;
+    const ALLOWED_RULES: &'static [crate::rules::AllowedRule] = BASIC_ALLOWED_RULES;
     fn base(&self) -> *mut u8 {
         self.store.get() as *mut u8
     }
@@ -234,6 +219,30 @@ fn straddle_high_pending_low_live() {
 }
 
 #[test]
+fn read_fixed_picks_per_path() {
+    // Live 0..8 with the overlay covering 2..6: o1 at 2..4, o2 at 4..6. Spans
+    // chosen to hit each read_fixed path: fully live (both sides), fully
+    // inside o1, inside o2, and every straddle shape.
+    let live: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
+    let o1 = [0xA0, 0xA1];
+    let o2 = [0xB0, 0xB1];
+    let v = View::new_split(live.as_ptr(), live.len(), 2, &o1, &o2);
+    assert_eq!(v.read_fixed(0, 2), Ok([10, 11, 0, 0]));
+    assert_eq!(v.read_fixed(6, 2), Ok([16, 17, 0, 0]));
+    assert_eq!(v.read_fixed(2, 2), Ok([0xA0, 0xA1, 0, 0]));
+    assert_eq!(v.read_fixed(4, 2), Ok([0xB0, 0xB1, 0, 0]));
+    assert_eq!(v.read_fixed(1, 4), Ok([11, 0xA0, 0xA1, 0xB0]));
+    assert_eq!(v.read_fixed(3, 2), Ok([0xA1, 0xB0, 0, 0]));
+    assert_eq!(v.read_fixed(5, 3), Ok([0xB1, 16, 17, 0]));
+    assert_eq!(v.read_fixed(0, 1), Ok([10, 0, 0, 0]));
+    assert_eq!(v.read_fixed(0, 0), Ok([0, 0, 0, 0]));
+    assert_eq!(v.read_fixed(6, 4), Err(Error::OutOfRange));
+    // Empty overlay degenerates to all-live.
+    let v = View::new_split(live.as_ptr(), live.len(), 3, &[], &[]);
+    assert_eq!(v.read_fixed(2, 4), Ok([12, 13, 14, 15]));
+}
+
+#[test]
 fn stage_validates_then_pushes() {
     let m = Basic::new([0; BASIC_SIZE]);
     let mut staged = StagedWrites::new();
@@ -265,116 +274,7 @@ fn commit_staged_order_later_wins_no_revalidation() {
     assert!(staged.is_empty());
 }
 
-// --- Lock fixture: two sections, section B guarded by a byte in section A. ---
-
-const LOCK_SIZE: usize = 16;
-
-fn lock_a_check(_view: &View, _lo: usize, _hi: usize) -> Result<(), Error> {
-    Ok(())
-}
-
-fn lock_b_check(view: &View, lo: usize, hi: usize) -> Result<(), Error> {
-    // enum [0,1] at offset 8.
-    if 8 < hi && 9 > lo {
-        let b = view.read_fixed(8, 1)?;
-        if b[0] > 1 {
-            return Err(Error::ValidationError(ValidationKind::Enum));
-        }
-    }
-    Ok(())
-}
-
-static LOCK_SECTIONS: &[SectionMeta] = &[
-    SectionMeta {
-        base: 0,
-        size: 8,
-        check: lock_a_check,
-        write_lock: None,
-    },
-    SectionMeta {
-        base: 8,
-        size: 8,
-        check: lock_b_check,
-        write_lock: Some(0),
-    },
-];
-
-const LOCK_WRITABLE: &[u32] = &[0xFFFF_FFFF];
-
-struct Locked {
-    store: UnsafeCell<[u8; LOCK_SIZE]>,
-}
-
-// SAFETY: tests are single-threaded.
-unsafe impl Sync for Locked {}
-
-impl Locked {
-    fn new(init: [u8; LOCK_SIZE]) -> Self {
-        Self {
-            store: UnsafeCell::new(init),
-        }
-    }
-}
-
-impl RegisterMap for Locked {
-    const SIZE: usize = LOCK_SIZE;
-    const WRITABLE: &'static [u32] = LOCK_WRITABLE;
-    const SECTIONS: &'static [SectionMeta] = LOCK_SECTIONS;
-    fn base(&self) -> *mut u8 {
-        self.store.get() as *mut u8
-    }
-}
-
-#[test]
-fn lock_permits_when_clear() {
-    let m = Locked::new([0; LOCK_SIZE]);
-    assert!(m.write(8, &[1]).is_ok());
-}
-
-#[test]
-fn lock_blocks_when_set() {
-    let mut init = [0u8; LOCK_SIZE];
-    init[0] = 1;
-    let m = Locked::new(init);
-    assert_eq!(
-        m.write(8, &[1]),
-        Err(Error::ValidationError(ValidationKind::Locked))
-    );
-}
-
-#[test]
-fn lock_byte_carried_unlocks_in_same_write() {
-    let mut init = [0u8; LOCK_SIZE];
-    init[0] = 1; // live: locked
-    let m = Locked::new(init);
-    // Spanning write [0..9): sets byte0 = 0 (unlock) and byte8 = 1. The lock is
-    // read through the overlay, so it sees 0 and permits.
-    assert!(m.write(0, &[0, 0, 0, 0, 0, 0, 0, 0, 1]).is_ok());
-}
-
-#[test]
-fn lock_byte_carried_locks_in_same_write() {
-    let m = Locked::new([0; LOCK_SIZE]); // live: unlocked
-    // Spanning write sets byte0 = 1 in the overlay -> section B write blocked.
-    assert_eq!(
-        m.write(0, &[1, 0, 0, 0, 0, 0, 0, 0, 1]),
-        Err(Error::ValidationError(ValidationKind::Locked))
-    );
-}
-
-#[test]
-fn rules_run_before_lock() {
-    let mut init = [0u8; LOCK_SIZE];
-    init[0] = 1; // locked
-    let m = Locked::new(init);
-    // Bad enum into the locked section: reports Enum, not Locked.
-    assert_eq!(
-        m.write(8, &[5]),
-        Err(Error::ValidationError(ValidationKind::Enum))
-    );
-}
-
-// --- Mask fixture: 3 words (96 B), no rules/lock, so only the writable-mask
+// --- Mask fixture: 3 words (96 B), no rules, so only the writable-mask
 // scan runs. Two read-only holes: byte 50 (mid word 1) and byte 64 (start of
 // word 2, a word boundary). Ranges are positioned so a hole falls just inside
 // vs just outside each edge shape. ---
@@ -384,15 +284,11 @@ const MASK_SIZE: usize = 96;
 // word0 all writable; word1 hole at bit 18 (byte 50); word2 hole at bit 0 (byte 64).
 const MASK_WRITABLE: &[u32] = &[0xFFFF_FFFF, !(1u32 << 18), !(1u32 << 0)];
 
-fn mask_check(_view: &View, _lo: usize, _hi: usize) -> Result<(), Error> {
-    Ok(())
-}
-
 static MASK_SECTIONS: &[SectionMeta] = &[SectionMeta {
     base: 0,
     size: MASK_SIZE as u16,
-    check: mask_check,
-    write_lock: None,
+    cmp_rules: (0, 0),
+    allowed_rules: (0, 0),
 }];
 
 struct MaskFix {
@@ -444,4 +340,64 @@ fn mask_word_at_a_time_edges() {
     // [64,65) is the boundary hole -> Access.
     assert!(m.write(63, &z[..1]).is_ok());
     assert_eq!(m.write(64, &z[..1]), Err(Error::AccessError));
+}
+
+// --- Split (ring-seam) write/stage: the source arrives as head + tail, the
+// split landing MID a multi-byte field. Behaviour must match the equivalent
+// contiguous write. Field12 (i32 <= 100_000) spans bytes 12..16 on Basic. ---
+
+#[test]
+fn write_split_mid_field_accepts_valid_value() {
+    let m = Basic::new([0; BASIC_SIZE]);
+    // 50_000 across bytes 12..16, split after byte 13 (mid-field).
+    let v = 50_000i32.to_le_bytes();
+    assert!(m.write_split(12, &v[..2], &v[2..]).is_ok());
+    assert_eq!(m.read(12, 4), Ok(&v[..]));
+}
+
+#[test]
+fn write_split_mid_field_rejects_and_leaves_table_untouched() {
+    let m = Basic::new([0; BASIC_SIZE]);
+    // 200_000 fails the <= 100_000 rule; the split must not mutate the table.
+    let v = 200_000i32.to_le_bytes();
+    assert_eq!(
+        m.write_split(12, &v[..2], &v[2..]),
+        Err(Error::ValidationError(ValidationKind::Compare))
+    );
+    assert_eq!(m.read(12, 4), Ok(&[0, 0, 0, 0][..]));
+}
+
+#[test]
+fn write_split_matches_contiguous_at_every_split_point() {
+    let v = 50_000i32.to_le_bytes();
+    for k in 0..=v.len() {
+        let m = Basic::new([0; BASIC_SIZE]);
+        assert!(m.write_split(12, &v[..k], &v[k..]).is_ok());
+        assert_eq!(m.read(12, 4), Ok(&v[..]));
+    }
+}
+
+#[test]
+fn stage_split_validates_then_pushes_contiguously() {
+    let m = Basic::new([0; BASIC_SIZE]);
+    let mut staged = StagedWrites::new();
+    let v = 50_000i32.to_le_bytes();
+    // Bad value rejected, nothing staged.
+    let bad = 200_000i32.to_le_bytes();
+    assert_eq!(
+        m.stage_split(12, &bad[..2], &bad[2..], &mut staged),
+        Err(Error::ValidationError(ValidationKind::Compare))
+    );
+    assert!(staged.is_empty());
+    // Good split stages one contiguous 4-byte entry; commit lands it.
+    assert!(m.stage_split(12, &v[..1], &v[1..], &mut staged).is_ok());
+    let mut count = 0;
+    for (a, d) in staged.iter_from(&crate::stage::Snapshot::ZERO) {
+        assert_eq!(a, 12);
+        assert_eq!(d, &v[..]);
+        count += 1;
+    }
+    assert_eq!(count, 1);
+    m.commit_staged(&mut staged);
+    assert_eq!(m.read(12, 4), Ok(&v[..]));
 }
