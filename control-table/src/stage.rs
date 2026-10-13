@@ -1,9 +1,8 @@
 use crate::Error;
 
-/// Total staging buffer for pending write data, in bytes. Every write stages
-/// here before it is committed, so the cap must fit the largest single write
-/// the caller stages plus whatever staged writes are still pending. Override
-/// with `CONTROL_TABLE_STAGE_DATA_CAP`.
+/// Total staging buffer for staged write data, in bytes; staged writes stay
+/// here until a commit, so the cap must fit the largest single write the
+/// caller stages. Override with `CONTROL_TABLE_STAGE_DATA_CAP`.
 pub const STAGE_DATA_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_DATA_CAP"), 256);
 
 /// Max number of staged entries before a commit. Override with
