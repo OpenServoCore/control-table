@@ -1,5 +1,5 @@
 //! Shared field-rule bodies. The Block derive emits one call per rule instead
-//! of expanding the load/widen/compare sequence at every field site -- the
+//! of expanding the load/widen/compare sequence at every field site - the
 //! per-site cost is a handful of argument moves, and exactly one compare body
 //! exists no matter how many rules or shapes the table grows (width, sign,
 //! abs, and op arrive packed in a const-folded [`spec`] word; the runtime

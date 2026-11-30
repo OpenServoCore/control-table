@@ -1,6 +1,6 @@
 //! Machine-readable field descriptors emitted alongside the runtime consts by
-//! the Block/Section/Table derives. A host-side exporter walks a table's
-//! `FIELDS` to produce a device-description JSON.
+//! the Block/Section/Table derives. A host-side exporter can walk a table's
+//! `FIELDS` to produce a device description.
 //!
 //! These consts cost the flash image nothing when firmware never references
 //! them: a Rust const is lazy, materialized only where it is used, so the

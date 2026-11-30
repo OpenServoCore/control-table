@@ -40,7 +40,7 @@ pub(crate) struct StagedEntry {
 }
 
 /// Caller-held transaction handle. Hand to `revert_to` to discard pushes
-/// since capture, or to `iter_from` to walk them. Nesting is free -- each
+/// since capture, or to `iter_from` to walk them. Nesting is free - each
 /// caller holds its own.
 #[derive(Copy, Clone)]
 pub struct Snapshot {

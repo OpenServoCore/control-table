@@ -97,7 +97,7 @@ fn ct_fields_int_kind_and_ro_flag() {
 
 // Behavioral coverage of the generated `ct_check`: enum, an immediate compare, a
 // signed abs compare, a cross-field register compare, and mask-driven ro
-// rejection -- the write-outcome facts the old structural `CT_RULES` assertions
+// rejection - the write-outcome facts the old structural `CT_RULES` assertions
 // encoded. `target < &checks::CEILING` is an in-table register reference (same
 // shape the derive emits) so `read_fixed` stays in bounds.
 #[repr(C)]
