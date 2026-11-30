@@ -1,8 +1,10 @@
 [package]
-name    = "control-table"
-version = "0.0.0"
-edition.workspace = true
-license.workspace = true
+name        = "control-table"
+version     = "0.1.0"
+description = "A no_std register table: typed fields at fixed addresses with access rules, staged writes and descriptors, derived from plain structs."
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
 
 [dependencies]
 heapless.workspace             = true

@@ -1,8 +1,10 @@
 [package]
-name    = "control-table-derive"
-version = "0.0.0"
-edition.workspace = true
-license.workspace = true
+name        = "control-table-derive"
+version     = "0.1.0"
+description = "Derive macros for the control-table crate."
+edition.workspace    = true
+license.workspace    = true
+repository.workspace = true
 
 [lib]
 proc-macro = true
