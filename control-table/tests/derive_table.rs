@@ -1,5 +1,3 @@
-#![feature(sync_unsafe_cell)]
-
 use control_table::descriptor::FieldKind;
 use control_table::{Block, Enum, Error, RegisterFile, RegisterMap, Table, ValidationKind};
 use core::mem::{offset_of, size_of};

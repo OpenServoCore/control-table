@@ -163,7 +163,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         quote!(abs_addr: u16, len: u16, hooks: &mut H)
     };
 
-    // Orphan rules forbid `impl RegisterMap for SyncUnsafeCell<#table_ty>` in the
+    // Orphan rules forbid `impl RegisterMap for UnsafeCell<#table_ty>` in the
     // consumer crate (foreign trait, non-fundamental foreign wrapper). A local
     // #[repr(transparent)] newtype is orphan-legal, and its interior UnsafeCell
     // keeps `base()`'s pointer mutably-provenanced (writes through a `&#table_ty`
@@ -217,12 +217,16 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
 
         #[repr(transparent)]
-        pub struct #cell_ty(::core::cell::SyncUnsafeCell<#table_ty>);
+        pub struct #cell_ty(::core::cell::UnsafeCell<#table_ty>);
+
+        // SAFETY: the cell hands the table out only through `RegionStorage`
+        // and `RegisterMap`, whose callers hold the single-writer contract.
+        unsafe impl ::core::marker::Sync for #cell_ty where #table_ty: ::core::marker::Sync {}
 
         #[allow(clippy::new_without_default)]
         impl #cell_ty {
             pub const fn new() -> Self {
-                Self(::core::cell::SyncUnsafeCell::new(#table_ty::new()))
+                Self(::core::cell::UnsafeCell::new(#table_ty::new()))
             }
 
             /// Shared view of the underlying table (e.g. for `dispatch_events`).
@@ -248,7 +252,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         }
 
-        // SAFETY: the interior `SyncUnsafeCell::get` returns a valid aligned
+        // SAFETY: the interior `UnsafeCell::get` returns a valid aligned
         // pointer to the table, valid for the cell's lifetime.
         unsafe impl ::control_table::RegionStorageRaw<#table_ty> for #cell_ty {
             fn region_ptr(&self) -> *mut #table_ty {

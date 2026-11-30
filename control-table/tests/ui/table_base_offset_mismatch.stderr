@@ -1,5 +1,5 @@
 error[E0080]: evaluation panicked: section base must equal its byte offset in the table (address IS offset)
-  --> tests/ui/table_base_offset_mismatch.rs:37:10
+  --> tests/ui/table_base_offset_mismatch.rs:35:10
    |
-37 | #[derive(Table)]
+35 | #[derive(Table)]
    |          ^^^^^ evaluation of `_` failed here

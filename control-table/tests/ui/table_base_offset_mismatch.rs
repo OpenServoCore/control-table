@@ -1,5 +1,3 @@
-#![feature(sync_unsafe_cell)]
-
 use control_table::{Block, Table};
 
 #[repr(C)]
