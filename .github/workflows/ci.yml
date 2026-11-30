@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  stable:
+    name: stable
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (stable + clippy + rustfmt)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo fmt --check
+        run: cargo fmt --all -- --check
+      - name: cargo clippy
+        run: cargo clippy --workspace --tests -- -D warnings
+      - name: cargo clippy --features defmt
+        run: cargo clippy --workspace --tests --features control-table/defmt -- -D warnings
+      - name: cargo build
+        run: cargo build --workspace
+      - name: cargo test (the ui fixtures run on nightly)
+        run: cargo test --workspace -- --skip derive_compile_fail
+
+  nightly:
+    name: nightly, all features
+    runs-on: ubuntu-latest
+    env:
+      FEATURES: control-table/fn-align,control-table/sync-unsafe-cell,control-table/defmt
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (nightly + clippy)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo clippy
+        run: cargo +nightly clippy --workspace --tests --features "$FEATURES" -- -D warnings
+      - name: cargo test (trybuild ui fixtures included)
+        run: cargo +nightly test --workspace --features "$FEATURES"
