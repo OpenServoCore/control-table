@@ -520,7 +520,9 @@
 //!
 //! A [`Snapshot`] marks a point in the buffer.
 //! [`StagedWrites::revert_to`] drops everything staged after it. This is the
-//! way to back out of a message that fails halfway through.
+//! way to back out of a message that fails halfway through. A snapshot that
+//! is used after its buffer was cleared or reverted to an earlier point does
+//! no harm. It keeps or drops whole writes, never part of one.
 //!
 //! ```
 //! # use control_table::{Block, Error, RegisterFile, StagedWrites, Table, ValidationKind};
@@ -551,7 +553,7 @@
 //! use addr::config::limits::{ID, MAX_RATIO};
 //!
 //! let regs = RegsCell::new();
-//! let mut staged = StagedWrites::new();
+//! let mut staged = StagedWrites::<RegsCell>::new();
 //!
 //! regs.stage(MAX_RATIO, &[50], &mut staged).unwrap();
 //! assert_eq!(regs.get(field::config::limits::MAX_RATIO), 0); // not stored yet
@@ -581,8 +583,11 @@
 //! A `StagedWrites` buffer carries the type of the table it was staged on.
 //! Only that table type can stage into it and commit it.
 //!
-//! The buffer has a fixed size (see [Build-time settings](#build-time-settings)).
-//! When it is full, `stage` returns [`Error::StagingFull`] and stages nothing.
+//! The buffer has a fixed size, set by two const parameters of the type.
+//! `StagedWrites<RegsCell, 512, 32>` holds up to 512 bytes of data in at most
+//! 32 writes. `StagedWrites<RegsCell>` uses the defaults, 256 bytes and 16
+//! writes. When the buffer is full, `stage` returns [`Error::StagingFull`]
+//! and stages nothing.
 //!
 //! # Write hooks
 //!
@@ -913,29 +918,6 @@
 //!
 //! No feature is on by default.
 //!
-//! # Build-time settings
-//!
-//! The [`StagedWrites`] buffer is a fixed size. Two environment variables set
-//! it when this crate is compiled:
-//!
-//! - `CONTROL_TABLE_STAGE_DATA_CAP` is the total bytes of staged data
-//!   ([`STAGE_DATA_CAP`], 256 by default). It must hold the largest single
-//!   staged write.
-//! - `CONTROL_TABLE_STAGE_ENTRY_CAP` is the number of staged writes
-//!   ([`STAGE_ENTRY_CAP`], 16 by default).
-//!
-//! The values are decimal integers. They are set in `.cargo/config.toml` of
-//! the project being built:
-//!
-//! ```toml
-//! [env]
-//! CONTROL_TABLE_STAGE_DATA_CAP = "512"
-//! CONTROL_TABLE_STAGE_ENTRY_CAP = "32"
-//! ```
-//!
-//! There is one value per build, shared by every table in it. The data cap
-//! must stay at 65535 or below, since the buffer stores offsets as `u16`.
-//!
 //! # Toolchain
 //!
 //! The crate builds on stable Rust, edition 2024. The minimum version is in
@@ -946,7 +928,7 @@
 #![no_std]
 #![cfg_attr(feature = "fn-align", feature(fn_align))]
 
-#[cfg(feature = "host")]
+#[cfg(any(test, feature = "host"))]
 extern crate std;
 
 pub mod descriptor;
@@ -1056,7 +1038,7 @@ pub mod flags;
 pub use field::{Field, Scalar, SectionOf};
 #[doc(hidden)]
 pub use field::{FieldRepr, FieldType};
-pub use stage::{STAGE_DATA_CAP, STAGE_ENTRY_CAP, Snapshot, StagedWrites};
+pub use stage::{Snapshot, StagedWrites};
 
 #[cfg(feature = "bitflags")]
 pub use control_table_derive::Flags;

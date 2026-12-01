@@ -55,7 +55,7 @@ fn stage_message(
 
 fn main() {
     let regs = RegsCell::new();
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<RegsCell>::new();
 
     // A good message: both writes are staged, nothing is stored yet.
     let ok = stage_message(
@@ -79,7 +79,7 @@ fn main() {
     let ok = stage_message(&regs, &mut staged, &[(ENABLED, &[1])]);
     println!("message 3: {ok:?}");
 
-    for (addr, bytes) in staged.iter_all() {
+    for (addr, bytes) in staged.iter() {
         println!("staged {bytes:?} at {addr}");
     }
 

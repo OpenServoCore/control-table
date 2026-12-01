@@ -193,7 +193,7 @@ fn check_then_unchecked_stage_equals_stage() {
     // cell's table type.
     unsafe { cell.stage_split_unchecked(a::MAX_RATIO, &head, &tail, &mut staged) }.unwrap();
     assert_eq!(cell.get(f::MAX_RATIO), 0);
-    assert!(staged.iter_all().eq([(a::MAX_RATIO, &[70u8, 1, 1, 3][..])]));
+    assert!(staged.iter().eq([(a::MAX_RATIO, &[70u8, 1, 1, 3][..])]));
     cell.commit_staged(&mut staged);
     let mut got = [0u8; 4];
     cell.read(a::MAX_RATIO, &mut got).unwrap();
@@ -213,10 +213,36 @@ fn staged_writes_belong_to_their_table() {
     assert_eq!(bad, Err(Error::ValidationError(ValidationKind::Enum)));
     staged.revert_to(&snap);
 
-    assert!(staged.iter_all().eq([(a::MAX_RATIO, &[50u8][..])]));
+    assert!(staged.iter().eq([(a::MAX_RATIO, &[50u8][..])]));
     cell.commit_staged(&mut staged);
     assert_eq!((cell.get(f::MAX_RATIO), cell.get(f::SPARE)), (50, 0));
     assert!(staged.is_empty());
+}
+
+/// A snapshot taken before a `clear` counts two writes over one byte of
+/// data. Reverting to it later must not leave the kept `mode` write naming a
+/// byte that a later write fills.
+#[test]
+fn a_stale_snapshot_cannot_stage_an_unchecked_byte() {
+    let cell = RegsCell::new();
+    let mut staged = StagedWrites::<RegsCell>::new();
+    cell.stage(a::SPARE, &[], &mut staged).unwrap();
+    cell.stage(a::SPARE, &[0], &mut staged).unwrap();
+    let stale = staged.snapshot();
+    staged.clear();
+
+    cell.stage(a::SPARE, &[0], &mut staged).unwrap();
+    cell.stage(a::MODE, &[1], &mut staged).unwrap();
+    staged.revert_to(&stale);
+    cell.stage(a::SPARE, &[0xFF], &mut staged).unwrap();
+    assert!(staged.iter().eq([
+        (a::SPARE, &[0u8][..]),
+        (a::MODE, &[1][..]),
+        (a::SPARE, &[0xFF][..]),
+    ]));
+    cell.commit_staged(&mut staged);
+    assert_eq!(cell.get(f::MODE), Mode::Run);
+    assert_eq!(cell.get(f::SPARE), 0xFF);
 }
 
 #[test]

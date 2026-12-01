@@ -6,7 +6,7 @@ use control_table::{RegisterFile, StagedWrites};
 include!("support/table.rs");
 
 fn main() {
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<other::OtherCell>::new();
     other::OTHER
         .stage(other::addr::aux::flags::A, &[9], &mut staged)
         .unwrap();

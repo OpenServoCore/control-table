@@ -589,7 +589,8 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 /// - A token from another table (E0277, "the trait bound
 ///   `Config: SectionOf<other::Other>` is not satisfied").
 /// - Writes staged on another table's cell (E0308, "expected
-///   `&mut StagedWrites<RegsCell>`, found `&mut StagedWrites<OtherCell>`").
+///   `&mut StagedWrites<RegsCell, _, _>`, found
+///   `&mut StagedWrites<OtherCell>`").
 /// - `store_split` outside an `unsafe` block (E0133, "call to unsafe
 ///   function `store_split` is unsafe and requires unsafe block").
 /// - A hand-made token (E0133, "call to unsafe function
