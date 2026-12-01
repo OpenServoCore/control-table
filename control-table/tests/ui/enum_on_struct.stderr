@@ -1,17 +1,15 @@
 error: Enum can only be derived for enums
  --> tests/ui/enum_on_struct.rs:4:1
   |
-4 | / #[repr(u8)]
-5 | | struct NotAnEnum {
+4 | #[repr(u8)]
+  | ^
+
+error[E0517]: attribute should be applied to an enum
+ --> tests/ui/enum_on_struct.rs:4:8
+  |
+4 |   #[repr(u8)]
+  |          ^^
+5 | / struct NotAnEnum {
 6 | |     x: u8,
 7 | | }
-  | |_^
-
-error: the `repr(u8)` attribute cannot be used on structs
- --> tests/ui/enum_on_struct.rs:4:3
-  |
-4 | #[repr(u8)]
-  |   ^^^^^^^^
-5 | struct NotAnEnum {
-  |
-  = help: the `repr(u8)` attribute can only be applied to enums
+  | |_- not an enum

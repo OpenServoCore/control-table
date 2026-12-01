@@ -4,16 +4,11 @@ error[E0080]: evaluation panicked: a compare rule's register side is not one fie
 28 | #[derive(control_table::Table)]
    |          ^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed inside this call
    |
-note: inside `control_table::rules::assert_rule_units`
-  --> $RUST/core/src/panic.rs
-   |
-   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
-   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
-   |
-  ::: src/rules.rs
+note: inside `assert_rule_units`
+  --> src/rules.rs
    |
    | /         assert!(
    | |             r.spec & SPEC_RHS_REG == 0 || one_unit(unit_start, lo as usize, w),
    | |             "a compare rule's register side is not one field of the guarded field's width"
    | |         );
-   | |_________- in this macro invocation
+   | |_________^ the failure occurred here

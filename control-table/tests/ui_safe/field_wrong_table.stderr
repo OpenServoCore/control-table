@@ -6,12 +6,8 @@ error[E0277]: the trait bound `Config: SectionOf<other::Other>` is not satisfied
   |                          |
   |                          required by a bound introduced by this call
   |
-help: the trait `SectionOf<other::Other>` is not implemented for `Config`
-      but trait `SectionOf<Regs>` is implemented for it
- --> tests/ui_safe/support/table.rs
-  |
-  | #[derive(control_table::Table)]
-  |          ^^^^^^^^^^^^^^^^^^^^
+  = help: the trait `SectionOf<other::Other>` is not implemented for `Config`
+          but trait `SectionOf<Regs>` is implemented for it
   = help: for that trait implementation, expected `Regs`, found `other::Other`
 note: required by a bound in `OtherCell::get`
  --> tests/ui_safe/support/table.rs

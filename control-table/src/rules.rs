@@ -372,10 +372,12 @@ mod tests {
     #[test]
     fn within_matches_its_ge_le_pair() {
         let bounds = [-128i32, -127, -1, 0, 1, 5, 126, 127];
+        // Miri runs every sixth value, which still crosses each bound.
+        let step = if cfg!(miri) { 6 } else { 1 };
         for signed in [true, false] {
             for &lo in &bounds {
                 for &hi in &bounds {
-                    for x in 0..=255u8 {
+                    for x in (0..=255u8).step_by(step) {
                         let mut s = A4([x, lo as u8, hi as u8]);
                         let v = view_over(&mut s);
                         let sp = |op| spec(1, signed, false, op);

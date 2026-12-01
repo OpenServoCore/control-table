@@ -4,7 +4,7 @@ error[E0277]: `Fault` cannot be a table field
 17 |     pub fault: Fault,
    |                ^^^^^ this type is not a primitive, an `Enum` type or a `Flags` type
    |
-help: the trait `control_table::TypeRules` is not implemented for `Fault`
+help: the trait `TypeRules` is not implemented for `Fault`
   --> tests/ui_flags/flags_without_derive.rs:7:1
    |
  7 | / bitflags::bitflags! {

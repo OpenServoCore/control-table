@@ -10,69 +10,69 @@ error: cannot find macro `__flat_meta_$CRATE_B` in this scope
 23 |         pub b: B,
    |                ^
 
-error[E0599]: no associated function or constant named `CT_WRITABLE` found for struct `B` in the current scope
+error[E0599]: no associated item named `CT_WRITABLE` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `CT_WRITABLE` not found for this struct
+   | ------------ associated item `CT_WRITABLE` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no associated function or constant named `CT_CMP_RULES` found for struct `B` in the current scope
+error[E0599]: no associated item named `CT_CMP_RULES` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `CT_CMP_RULES` not found for this struct
+   | ------------ associated item `CT_CMP_RULES` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no associated function or constant named `CT_ALLOWED_RULES` found for struct `B` in the current scope
+error[E0599]: no associated item named `CT_ALLOWED_RULES` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `CT_ALLOWED_RULES` not found for this struct
+   | ------------ associated item `CT_ALLOWED_RULES` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no associated function or constant named `CT_FIELDS` found for struct `B` in the current scope
+error[E0599]: no associated item named `CT_FIELDS` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `CT_FIELDS` not found for this struct
+   | ------------ associated item `CT_FIELDS` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no associated function or constant named `CT_UNITS` found for struct `B` in the current scope
+error[E0599]: no associated item named `CT_UNITS` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `CT_UNITS` not found for this struct
+   | ------------ associated item `CT_UNITS` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no associated function or constant named `new` found for struct `B` in the current scope
+error[E0599]: no function or associated item named `new` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `new` not found for this struct
+   | ------------ function or associated item `new` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ function or associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
@@ -87,13 +87,13 @@ error[E0599]: no method named `dispatch_events` found for struct `B` in the curr
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0599]: no associated function or constant named `ct_dispatch_shared` found for struct `B` in the current scope
+error[E0599]: no function or associated item named `ct_dispatch_shared` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14
    |
 10 | pub struct B {
-   | ------------ associated function or constant `ct_dispatch_shared` not found for this struct
+   | ------------ function or associated item `ct_dispatch_shared` not found for this struct
 ...
 20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
+   |              ^^^^^^^ function or associated item not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
