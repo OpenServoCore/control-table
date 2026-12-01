@@ -29,6 +29,19 @@ jobs:
         run: cargo build --workspace
       - name: cargo test (the ui fixtures run on nightly)
         run: cargo test --workspace -- --skip derive_compile_fail
+      - name: cargo doc (warnings and missing docs denied)
+        run: cargo doc --workspace --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings -D missing_docs
+      - name: run the examples
+        run: |
+          cargo run --example basic
+          cargo run --example staged
+          cargo run --example hooks
+      - name: Install Rust 1.92 (rust-version)
+        uses: dtolnay/rust-toolchain@1.92
+      - name: cargo build on rust-version
+        run: cargo +1.92 build --workspace
 
   nightly:
     name: nightly, all features
