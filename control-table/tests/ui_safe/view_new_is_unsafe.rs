@@ -3,6 +3,6 @@
 #![allow(unused)]
 
 fn main() {
-    let view = control_table::View::new(core::ptr::null(), 4, 0, &[]);
+    let view = control_table::__private::View::new(core::ptr::null(), 4, 0, &[]);
     let _ = view.read_fixed(0, 4);
 }

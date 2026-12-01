@@ -231,17 +231,17 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             };
 
             #[doc(hidden)]
-            pub const CT_CMP_RULES_ABS: [::control_table::rules::CmpRule; #n_cmp] = {
-                let mut out = [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
+            pub const CT_CMP_RULES_ABS: [::control_table::__private::CmpRule; #n_cmp] = {
+                let mut out = [::control_table::__private::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
                 let mut __n = 0;
                 #(#cmp_copy)*
                 out
             };
 
             #[doc(hidden)]
-            pub const CT_ALLOWED_RULES_ABS: [::control_table::rules::AllowedRule; #n_allowed] = {
+            pub const CT_ALLOWED_RULES_ABS: [::control_table::__private::AllowedRule; #n_allowed] = {
                 let mut out =
-                    [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
+                    [::control_table::__private::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
                 let mut __n = 0;
                 #(#allowed_copy)*
                 out

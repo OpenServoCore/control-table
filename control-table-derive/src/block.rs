@@ -29,15 +29,15 @@ impl CmpOp {
     /// The matching `control_table::rules::OP_*` const, as a path token.
     fn const_tokens(self) -> TokenStream2 {
         match self {
-            CmpOp::Lt => quote!(::control_table::rules::OP_LT),
-            CmpOp::Le => quote!(::control_table::rules::OP_LE),
-            CmpOp::Gt => quote!(::control_table::rules::OP_GT),
-            CmpOp::Ge => quote!(::control_table::rules::OP_GE),
-            CmpOp::Eq => quote!(::control_table::rules::OP_EQ),
-            CmpOp::Ne => quote!(::control_table::rules::OP_NE),
-            CmpOp::Bits => quote!(::control_table::rules::OP_BITS),
-            CmpOp::MaxOnes => quote!(::control_table::rules::OP_MAX_ONES),
-            CmpOp::Within => quote!(::control_table::rules::OP_IN),
+            CmpOp::Lt => quote!(::control_table::__private::OP_LT),
+            CmpOp::Le => quote!(::control_table::__private::OP_LE),
+            CmpOp::Gt => quote!(::control_table::__private::OP_GT),
+            CmpOp::Ge => quote!(::control_table::__private::OP_GE),
+            CmpOp::Eq => quote!(::control_table::__private::OP_EQ),
+            CmpOp::Ne => quote!(::control_table::__private::OP_NE),
+            CmpOp::Bits => quote!(::control_table::__private::OP_BITS),
+            CmpOp::MaxOnes => quote!(::control_table::__private::OP_MAX_ONES),
+            CmpOp::Within => quote!(::control_table::__private::OP_IN),
         }
     }
 }
@@ -132,7 +132,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             (
                 ::core::mem::offset_of!(#struct_ty, #name) as u16,
                 ::core::mem::size_of::<#ty>() as u16,
-                ::control_table::map::unit_width::<#ty>() as u16,
+                ::control_table::__private::unit_width::<#ty>() as u16,
             )
         });
 
@@ -214,7 +214,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     {
                         let mut i = 0;
                         while i < #count {
-                            out[__n] = ::control_table::rules::AllowedRule {
+                            out[__n] = ::control_table::__private::AllowedRule {
                                 addr: #rel_addr + i as u16,
                                 allowed: #allowed,
                             };
@@ -234,7 +234,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 // `bits` replaces it.
                 cmp_by_type = true;
                 if !user_bits {
-                    let n = quote!(match <#elem as ::control_table::TypeRules>::MASK {
+                    let n = quote!(match <#elem as ::control_table::__private::TypeRules>::MASK {
                         ::core::option::Option::Some(_) => {
                             ::core::mem::size_of::<#ty>() / ::core::mem::size_of::<#elem>()
                         }
@@ -243,18 +243,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     cmp_counts.push(n.clone());
                     cmp_fills.push(quote! {
                         if let ::core::option::Option::Some(m) =
-                            <#elem as ::control_table::TypeRules>::MASK
+                            <#elem as ::control_table::__private::TypeRules>::MASK
                         {
                             let esz = ::core::mem::size_of::<#elem>();
                             let mut i = 0;
                             while i < #n {
-                                out[__n] = ::control_table::rules::CmpRule {
+                                out[__n] = ::control_table::__private::CmpRule {
                                     addr: #rel_addr + (i * esz) as u16,
-                                    spec: ::control_table::rules::spec(
+                                    spec: ::control_table::__private::spec(
                                         esz as u8,
                                         false,
                                         false,
-                                        ::control_table::rules::OP_BITS,
+                                        ::control_table::__private::OP_BITS,
                                     ),
                                     val: m,
                                 };
@@ -284,7 +284,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         type_checks.push(quote! {
                             const _: () = assert!(
                                 matches!(
-                                    <#t as ::control_table::TypeRules>::KIND,
+                                    <#t as ::control_table::__private::TypeRules>::KIND,
                                     ::control_table::descriptor::FieldKind::Flags(_)
                                 ),
                                 "An `Enum` field takes no compare keys. Remove `bits` and \
@@ -302,30 +302,30 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 for (op, expr) in &attrs.compares {
                     let op_const = op.const_tokens();
                     let mut spec =
-                        quote!(::control_table::rules::spec(#width, #signed, #abs, #op_const));
+                        quote!(::control_table::__private::spec(#width, #signed, #abs, #op_const));
                     if attrs.off_pair {
-                        spec.extend(quote!(| ::control_table::rules::SPEC_OFF_PAIR));
+                        spec.extend(quote!(| ::control_table::__private::SPEC_OFF_PAIR));
                     }
                     let val = if let CmpOp::Within = op {
                         let (lo, hi) = within_pair(expr)?;
                         let (lo_reg, lo) = build_rule_val(lo);
                         let (hi_reg, hi) = build_rule_val(hi);
                         if lo_reg {
-                            spec.extend(quote!(| ::control_table::rules::SPEC_RHS_REG));
+                            spec.extend(quote!(| ::control_table::__private::SPEC_RHS_REG));
                         }
                         if hi_reg {
-                            spec.extend(quote!(| ::control_table::rules::SPEC_HI_REG));
+                            spec.extend(quote!(| ::control_table::__private::SPEC_HI_REG));
                         }
-                        quote!(::control_table::rules::within((#lo) as i32, (#hi) as i32))
+                        quote!(::control_table::__private::within((#lo) as i32, (#hi) as i32))
                     } else {
                         let (is_reg, val) = build_rule_val(expr);
                         if is_reg {
-                            spec.extend(quote!(| ::control_table::rules::SPEC_RHS_REG));
+                            spec.extend(quote!(| ::control_table::__private::SPEC_RHS_REG));
                         }
                         val
                     };
                     let rule = quote! {
-                        ::control_table::rules::CmpRule { addr: #rel_addr, spec: #spec, val: #val }
+                        ::control_table::__private::CmpRule { addr: #rel_addr, spec: #spec, val: #val }
                     };
                     cmp_counts.push(quote!(1));
                     cmp_fills.push(quote! { out[__n] = #rule; __n += 1; });
@@ -362,17 +362,17 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         // the block too.
         kept_token_tys.push(if attrs.as_ty.is_some() {
             quote!(
-                <$bty as ::control_table::FieldType<#index>>::T,
-                <$bty as ::control_table::FieldRepr<#index>>::R
+                <$bty as ::control_table::__private::FieldType<#index>>::T,
+                <$bty as ::control_table::__private::FieldRepr<#index>>::R
             )
         } else if is_primitive_type(ty) {
             quote!(#ty)
         } else {
-            quote!(<$bty as ::control_table::FieldType<#index>>::T)
+            quote!(<$bty as ::control_table::__private::FieldType<#index>>::T)
         });
         if let Some(as_ty) = &attrs.as_ty {
             repr_impls.push(quote! {
-                impl ::control_table::FieldRepr<#index> for #struct_ty {
+                impl ::control_table::__private::FieldRepr<#index> for #struct_ty {
                     type R = #ty;
                 }
             });
@@ -426,7 +426,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let cmp_init = if cmp_by_type {
         quote!({
             let mut out =
-                [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp_expr];
+                [::control_table::__private::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp_expr];
             let mut __n = 0;
             #(#cmp_fills)*
             out
@@ -440,7 +440,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     } else {
         quote!({
             let mut out =
-                [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
+                [::control_table::__private::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
             let mut __n = 0;
             #(#allowed_rules)*
             out
@@ -462,10 +462,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             // Block-relative rule descriptors; the Section derive rebases `addr`
             // into table-absolute form (register RHS addrs are already absolute).
             #[doc(hidden)]
-            pub const CT_CMP_RULES: [::control_table::rules::CmpRule; #n_cmp_expr] =
+            pub const CT_CMP_RULES: [::control_table::__private::CmpRule; #n_cmp_expr] =
                 #cmp_init;
             #[doc(hidden)]
-            pub const CT_ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] =
+            pub const CT_ALLOWED_RULES: [::control_table::__private::AllowedRule; #n_allowed] =
                 #allowed_init;
 
             // Block-relative field descriptors; the Section derive rebases
@@ -481,7 +481,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
 
         #(
-            impl ::control_table::FieldType<#kept_index> for #struct_ty {
+            impl ::control_table::__private::FieldType<#kept_index> for #struct_ty {
                 type T = #kept_get_tys;
             }
         )*
@@ -581,7 +581,7 @@ fn build_hooks_emit(struct_ty: &Ident, bindings: &[HookBinding<'_>]) -> TokenStr
                         // SAFETY: the caller's `p` points to this block in a
                         // cell; the field is loaded one unit at a time.
                         let __v = unsafe {
-                            ::control_table::map::load_field(&raw mut (*p).#field_ident)
+                            ::control_table::__private::load_field(&raw mut (*p).#field_ident)
                         };
                         <H as #trait_path>::#method_ident(hooks, __v);
                     }
@@ -784,13 +784,13 @@ fn auto_enum_allowed(ty: &Type) -> Option<(TokenStream2, Option<TokenStream2>)> 
     if let Some(ident) = path.get_ident() {
         let name = ident.to_string();
         if name == "bool" {
-            return Some((quote!(::control_table::BOOL_ALLOWED), None));
+            return Some((quote!(::control_table::__private::BOOL_ALLOWED), None));
         }
         if is_primitive(&name) {
             return None;
         }
     }
-    let rules = quote!(<#path as ::control_table::TypeRules>);
+    let rules = quote!(<#path as ::control_table::__private::TypeRules>);
     Some((
         quote!(match #rules::ALLOWED {
             ::core::option::Option::Some(a) => a,
@@ -882,7 +882,7 @@ fn field_init_for_type(ty: &Type) -> TokenStream2 {
         _ => {}
     }
     if non_primitive_elem(ty).is_some() {
-        return quote!(<#ty as ::control_table::TypeRules>::INIT);
+        return quote!(<#ty as ::control_table::__private::TypeRules>::INIT);
     }
     default_init_for_type(ty)
 }
@@ -960,7 +960,7 @@ fn field_kind(ty: &Type) -> TokenStream2 {
         return quote!(::control_table::descriptor::FieldKind::Bytes);
     };
     let path = &tp.path;
-    quote!(<#path as ::control_table::TypeRules>::KIND)
+    quote!(<#path as ::control_table::__private::TypeRules>::KIND)
 }
 
 /// Descriptor `(min, max)` tokens from a field's compare clauses. Only

@@ -116,3 +116,56 @@ pub trait FieldType<const I: usize> {
 pub trait FieldRepr<const I: usize> {
     type R;
 }
+
+// `bool` is `u8` 0/1; any other byte is UB on a later typed read.
+// Used by the Block derive's generated code.
+#[doc(hidden)]
+pub const BOOL_ALLOWED: &[u8] = &[0, 1];
+
+/// The valid values of an enum field.
+///
+/// The [`Enum`](crate::Enum) derive implements this. The Block derive uses `ALLOWED` to
+/// refuse any other byte in a field of this type, or in an element of an
+/// array of this type, and `VARIANTS` for the field's [`FieldDesc`](crate::FieldDesc).
+///
+/// # Safety
+///
+/// Only the [`Enum`](crate::Enum) derive implements it. The write checks trust `ALLOWED`:
+/// it lists exactly the discriminants of `Self`, a `#[repr(u8)]` enum. A byte
+/// that is not a variant, stored in an enum field, is undefined behavior when
+/// firmware reads the field.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` does not expose an `ALLOWED` discriminant slice",
+    label = "missing `#[derive(control_table::Enum)]`",
+    note = "add `#[derive(Enum)]` and `#[repr(u8)]` to `{Self}` to generate `ALLOWED`"
+)]
+pub unsafe trait HasAllowed {
+    /// The discriminant of every variant, in declaration order.
+    const ALLOWED: &'static [u8];
+    /// The name and discriminant of every variant, in declaration order.
+    const VARIANTS: &'static [crate::descriptor::EnumVariant];
+}
+
+// What the Block derive reads from a field type that is not a primitive: its
+// starting value, the bytes a host may write (an enum), the bits a host may
+// set (a flags type) and its descriptor kind. The Block derive goes through
+// it for every such type, so a new kind of field type needs no new attribute.
+//
+// # Safety
+//
+// Only the `Enum` and `Flags` derives implement it. `ALLOWED` lists exactly
+// the valid bytes of a one-byte type. It is `None` only when every bit
+// pattern of the type is a valid value.
+#[doc(hidden)]
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be a table field",
+    label = "this type is not a primitive, an `Enum` type or a `Flags` type",
+    note = "Add `#[derive(Enum)]` to a `#[repr(u8)]` enum, or add `#[derive(Flags)]` to the derive list inside its `bitflags!` block (feature `bitflags`)."
+)]
+pub unsafe trait TypeRules: Scalar {
+    const INIT: Self;
+    const ALLOWED: Option<&'static [u8]>;
+    // The host-write mask, `None` when it covers the whole width.
+    const MASK: Option<u32>;
+    const KIND: crate::descriptor::FieldKind;
+}
