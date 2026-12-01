@@ -3,7 +3,7 @@ use core::marker::PhantomData;
 
 /// Bytes of staged data a [`StagedWrites`] holds, summed over its writes.
 ///
-/// It must hold the largest single write you stage. 256 by default. Set it
+/// It must hold the largest single staged write. 256 by default. It is set
 /// with the `CONTROL_TABLE_STAGE_DATA_CAP` environment variable at build time
 /// (see [Build-time settings](crate#build-time-settings)).
 pub const STAGE_DATA_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_DATA_CAP"), 256);
@@ -48,8 +48,8 @@ pub(crate) struct StagedEntry {
 /// A point in a [`StagedWrites`] buffer, from [`StagedWrites::snapshot`].
 ///
 /// Pass it to [`revert_to`](StagedWrites::revert_to) to drop the writes staged
-/// after it, or to [`iter_from`](StagedWrites::iter_from) to walk them. You
-/// can hold several at once, for example one per nested message.
+/// after it, or to [`iter_from`](StagedWrites::iter_from) to walk them.
+/// Several can be held at once, for example one per nested message.
 ///
 /// A snapshot belongs to the buffer it came from, and it goes stale once that
 /// buffer is reverted or cleared to a point before it.
@@ -74,8 +74,8 @@ impl Snapshot {
 /// Fill it with [`RegisterFile::stage`](crate::RegisterFile::stage) and store
 /// it with [`RegisterFile::commit_staged`](crate::RegisterFile::commit_staged).
 /// It holds up to [`STAGE_ENTRY_CAP`] writes and [`STAGE_DATA_CAP`] bytes in
-/// all. It is plain data with no reference to a table, so you can keep it in a
-/// `static` or on the stack. See [Staged writes](crate#staged-writes).
+/// all. It is plain data with no reference to a table, so it can be kept in
+/// a `static` or on the stack. See [Staged writes](crate#staged-writes).
 ///
 /// `M` is the type of the table it was staged on, the generated
 /// `<Table>Cell`. Only that table type can stage into it and commit it, and

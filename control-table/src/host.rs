@@ -3,8 +3,8 @@
 //!
 //! [`Descriptor`] is an owned copy of a table's [`FieldDesc`] list and its
 //! size. It derives `Serialize` and `Deserialize`, so it works with JSON
-//! and with any other serde format. [`to_json`] gives the JSON text I use
-//! for a checked-in file, and [`check_file`] tells a test when that file is
+//! and with any other serde format. [`to_json`] gives the JSON text for a
+//! checked-in file, and [`check_file`] tells a test when that file is
 //! out of date.
 //!
 //! On the reading side, [`Descriptor::parse`] reads the JSON back and
@@ -247,7 +247,7 @@ impl From<&FieldDesc> for Field {
 /// Renders any serializable value as pretty JSON with two-space indents and a
 /// newline at the end.
 ///
-/// Use it on a [`Descriptor`], or on your own struct that holds a
+/// It works on a [`Descriptor`], or on a larger struct that holds a
 /// descriptor's `table_size` and `fields`. The output is stable for the same
 /// input, so a checked-in file shows a clean diff when the table changes.
 pub fn to_json<T: Serialize + ?Sized>(value: &T) -> Result<String, serde_json::Error> {

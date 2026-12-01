@@ -2,7 +2,7 @@
 
 These are the derive macros (`Block`, `Enum`, `Section`, `Table` and `Flags`) for the [control-table](https://github.com/OpenServoCore/control-table) crate.
 
-Do not add this crate to your `Cargo.toml` yourself. Depend on `control-table`, which re-exports the macros. The code the macros generate refers to `::control_table`, so it does not compile without it.
+This crate is not meant to be added to a `Cargo.toml` on its own. A project depends on `control-table`, which re-exports the macros. The code the macros generate refers to `::control_table`, so it does not compile without it.
 
 The docs of each macro list its attributes, what it generates and the compile errors it raises.
 
