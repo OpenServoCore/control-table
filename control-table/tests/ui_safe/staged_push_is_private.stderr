@@ -1,10 +1,10 @@
-error[E0624]: method `push` is private
-  --> tests/ui_safe/staged_push_is_private.rs:10:12
+error[E0624]: method `push_split` is private
+  --> tests/ui_safe/staged_push_is_private.rs:11:10
    |
-10 |     staged.push(addr::config::limits::MODE, &[9]).unwrap();
-   |            ^^^^ private method
+11 |         .push_split(addr::config::limits::MODE, &[9], &[])
+   |          ^^^^^^^^^^ private method
    |
   ::: src/stage.rs
    |
-   |     pub(crate) fn push(&mut self, addr: u16, src: &[u8]) -> Result<(), Error> {
-   |     ------------------------------------------------------------------------- private method defined here
+   |     pub(crate) fn push_split(&mut self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
+   |     --------------------------------------------------------------------------------------------- private method defined here

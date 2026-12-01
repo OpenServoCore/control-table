@@ -59,7 +59,7 @@ fn main() {
     assert_eq!(read_only, Err(Error::AccessError));
 
     // Staged writes are checked now and stored later, together.
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<RegsCell>::new();
     regs.stage(a, &[60], &mut staged).unwrap();
     regs.stage(addr::config::limits::MODE, &[Mode::Run as u8], &mut staged)
         .unwrap();

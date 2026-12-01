@@ -9,5 +9,4 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/OpenServoCore/control-table"
 
 [workspace.dependencies]
-heapless             = "0.9"
 control-table-derive = { version = "0.1.0", path = "control-table-derive" }

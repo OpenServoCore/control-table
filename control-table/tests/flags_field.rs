@@ -141,7 +141,7 @@ fn flags_field_refuses_unknown_bits_from_the_host() {
     assert_eq!(regs.write(a::LIMIT, &[0x08]), COMPARE);
     assert_eq!(regs.get(f::FAULT_MASK), Fault::empty());
     // A staged write runs the same rule.
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<RegsCell>::new();
     assert_eq!(regs.stage(a::LIMIT, &[0x80], &mut staged), COMPARE);
 }
 

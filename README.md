@@ -74,7 +74,7 @@ fn main() {
     assert_eq!(read_only, Err(Error::AccessError));
 
     // Staged writes are checked now and stored later, together.
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<RegsCell>::new();
     regs.stage(a, &[60], &mut staged).unwrap();
     regs.stage(addr::config::limits::MODE, &[Mode::Run as u8], &mut staged).unwrap();
     assert_eq!(regs.get(f), 80);
@@ -199,8 +199,6 @@ cargo run --example export --features host
 - `fn-align` (nightly) pins the hot read and write paths to 4-byte function alignment. It is for chips where the time to fetch a function depends on where it starts.
 
 No feature is on by default.
-
-The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DATA_CAP` and `CONTROL_TABLE_STAGE_ENTRY_CAP` environment variables (256 bytes and 16 entries by default). Put them under `[env]` in `.cargo/config.toml`.
 
 ## Status
 

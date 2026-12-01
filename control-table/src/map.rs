@@ -915,20 +915,24 @@ pub trait RegisterFile: RegisterMap {
     /// The errors of [`write`](RegisterFile::write), and
     /// [`Error::StagingFull`] when `staged` has no room. On an error nothing
     /// is staged.
-    fn stage(&self, addr: u16, src: &[u8], staged: &mut StagedWrites<Self>) -> Result<(), Error> {
-        validate(self, addr, src, &[])?;
-        staged.push(addr, src)
+    fn stage<const BYTES: usize, const WRITES: usize>(
+        &self,
+        addr: u16,
+        src: &[u8],
+        staged: &mut StagedWrites<Self, BYTES, WRITES>,
+    ) -> Result<(), Error> {
+        self.stage_split(addr, src, &[], staged)
     }
 
     /// Like [`stage`](RegisterFile::stage), with the source in two pieces.
     ///
     /// `head` and `tail` become one staged write at `addr`.
-    fn stage_split(
+    fn stage_split<const BYTES: usize, const WRITES: usize>(
         &self,
         addr: u16,
         head: &[u8],
         tail: &[u8],
-        staged: &mut StagedWrites<Self>,
+        staged: &mut StagedWrites<Self, BYTES, WRITES>,
     ) -> Result<(), Error> {
         validate(self, addr, head, tail)?;
         staged.push_split(addr, head, tail)
@@ -950,12 +954,12 @@ pub trait RegisterFile: RegisterMap {
     /// The caller must make sure that `head` and `tail` passed
     /// [`check_split`](RegisterFile::check_split) at `addr` on this table type
     /// and have not changed since.
-    unsafe fn stage_split_unchecked(
+    unsafe fn stage_split_unchecked<const BYTES: usize, const WRITES: usize>(
         &self,
         addr: u16,
         head: &[u8],
         tail: &[u8],
-        staged: &mut StagedWrites<Self>,
+        staged: &mut StagedWrites<Self, BYTES, WRITES>,
     ) -> Result<(), Error> {
         staged.push_split(addr, head, tail)
     }
@@ -965,8 +969,11 @@ pub trait RegisterFile: RegisterMap {
     /// Where two staged writes cover the same byte, the later one wins. The
     /// bytes are not checked again. Each write is stored like
     /// [`write`](RegisterFile::write) stores, one unit per field.
-    fn commit_staged(&self, staged: &mut StagedWrites<Self>) {
-        for (addr, data) in staged.iter_all() {
+    fn commit_staged<const BYTES: usize, const WRITES: usize>(
+        &self,
+        staged: &mut StagedWrites<Self, BYTES, WRITES>,
+    ) {
+        for (addr, data) in staged.iter() {
             if addr as usize + data.len() <= Self::SIZE {
                 // SAFETY: the span is inside the map.
                 unsafe { store_fields(self.base(), Self::UNIT_START, addr as usize, data, &[]) };

@@ -1,6 +1,7 @@
 use super::*;
 use crate::ValidationKind;
 use core::cell::UnsafeCell;
+use std::vec::Vec;
 
 // --- Basic fixture: checks + a read-only byte, no lock. Hand-written to mirror
 // what the derive emits: enum [0,1]@0, i16 >= 0 @4, u16 < reg(8) @6, i8 |x| <= 5
@@ -292,9 +293,9 @@ fn commit_staged_order_later_wins_no_revalidation() {
     let mut staged = StagedWrites::<Basic>::new();
     // Push directly (bypassing validate) an out-of-enum value: commit must not
     // re-validate it, and the later push at the same addr wins.
-    staged.push(0, &[9]).unwrap();
-    staged.push(0, &[1]).unwrap();
-    staged.push(4, &[0xFF, 0xFF]).unwrap(); // would fail the i16 rule if checked
+    staged.push_split(0, &[9], &[]).unwrap();
+    staged.push_split(0, &[1], &[]).unwrap();
+    staged.push_split(4, &[0xFF, 0xFF], &[]).unwrap(); // would fail the i16 rule if checked
     m.commit_staged(&mut staged);
     assert_eq!(read_n::<_, 1>(&m, 0), Ok([1]));
     assert_eq!(read_n::<_, 2>(&m, 4), Ok([0xFF, 0xFF]));
@@ -417,13 +418,7 @@ fn stage_split_validates_then_pushes_contiguously() {
     assert!(staged.is_empty());
     // Good split stages one contiguous 4-byte entry; commit lands it.
     assert!(m.stage_split(12, &v[..1], &v[1..], &mut staged).is_ok());
-    let mut count = 0;
-    for (a, d) in staged.iter_from(&crate::stage::Snapshot::ZERO) {
-        assert_eq!(a, 12);
-        assert_eq!(d, &v[..]);
-        count += 1;
-    }
-    assert_eq!(count, 1);
+    assert!(staged.iter().eq([(12, &v[..])]));
     m.commit_staged(&mut staged);
     assert_eq!(read_n::<_, 4>(&m, 12), Ok(v));
 }
@@ -538,9 +533,9 @@ unsafe impl RegisterMap for UnitFix {
 fn unit_walk_follows_the_unit_map() {
     for lo in 0..UNITS_SIZE {
         for len in 0..=UNITS_SIZE - lo {
-            let mut seen = heapless::Vec::<(usize, usize, usize, usize), 16>::new();
+            let mut seen = Vec::<(usize, usize, usize, usize)>::new();
             plan_run(UNITS_START, lo, len, |u, w, skip, n| {
-                seen.push((u, w, skip, n)).unwrap();
+                seen.push((u, w, skip, n));
             });
             let want = UNITS
                 .iter()
@@ -563,8 +558,8 @@ fn unit_walk_follows_the_unit_map() {
 /// A unit map with no words is one unit per byte.
 #[test]
 fn unit_walk_without_a_map_moves_bytes() {
-    let mut seen = heapless::Vec::<(usize, usize), 8>::new();
-    plan_run(&[], 3, 5, |u, w, _, _| seen.push((u, w)).unwrap());
+    let mut seen = Vec::<(usize, usize)>::new();
+    plan_run(&[], 3, 5, |u, w, _, _| seen.push((u, w)));
     assert_eq!(seen, [(3, 1), (4, 1), (5, 1), (6, 1), (7, 1)]);
 }
 
@@ -685,17 +680,17 @@ fn rule_starts_skip_only_rules_ending_before_the_chunk() {
 fn rule_walk_matches_a_full_overlap_scan() {
     for lo in 0..CHUNKED_SIZE {
         for hi in lo + 1..=CHUNKED_SIZE {
-            let mut a = heapless::Vec::<u16, 8>::new();
-            let mut c = heapless::Vec::<(u16, u16), 8>::new();
+            let mut a = Vec::<u16>::new();
+            let mut c = Vec::<(u16, u16)>::new();
             for_each_rule::<Chunked>(
                 lo,
                 hi,
                 |r| {
-                    a.push(r.addr).unwrap();
+                    a.push(r.addr);
                     Ok(())
                 },
                 |r| {
-                    c.push((r.addr, r.spec)).unwrap();
+                    c.push((r.addr, r.spec));
                     Ok(())
                 },
             )
