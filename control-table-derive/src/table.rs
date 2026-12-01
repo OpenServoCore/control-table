@@ -322,6 +322,65 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 }
             }
 
+            /// Loads elements of the array field `field` names into `dst`,
+            /// from element `first` on, with one load per element in address
+            /// order. Returns the count loaded, `dst.len()` capped at the
+            /// elements from `first` to the end, or 0 when `first` is past
+            /// the end.
+            ///
+            /// Each element is loaded as `get` loads it.
+            #[inline(always)]
+            pub fn get_elems<__S, __T, __R, const __N: usize>(
+                &self,
+                field: ::control_table::Field<__S, [__T; __N], [__R; __N]>,
+                first: usize,
+                dst: &mut [__T],
+            ) -> usize
+            where
+                __S: ::control_table::SectionOf<#table_ty>,
+                __R: ::control_table::Scalar,
+                __T: ::core::convert::From<__R>,
+            {
+                // SAFETY: as `get`, for the whole `[__R; __N]`.
+                unsafe {
+                    ::control_table::__private::load_elems(
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__R>(),
+                        __N,
+                        first,
+                        dst,
+                    )
+                }
+            }
+
+            /// Stores `src` in the elements of the array field `field` names,
+            /// from element `first` on, with one store per element in address
+            /// order. Returns the count stored, capped as in `get_elems`. It
+            /// runs none of the host's checks.
+            ///
+            /// Each element is stored as `set` stores it.
+            #[inline(always)]
+            pub fn set_elems<__S, __T, __R, const __N: usize>(
+                &self,
+                field: ::control_table::Field<__S, [__T; __N], [__R; __N]>,
+                first: usize,
+                src: &[__T],
+            ) -> usize
+            where
+                __S: ::control_table::SectionOf<#table_ty>,
+                __T: ::core::marker::Copy,
+                __R: ::control_table::Scalar + ::core::convert::From<__T>,
+            {
+                // SAFETY: as `get_elems`.
+                unsafe {
+                    ::control_table::__private::store_elems(
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__R>(),
+                        __N,
+                        first,
+                        src,
+                    )
+                }
+            }
+
             /// Returns a pointer to the table, for DMA or raw access.
             ///
             /// Access through it is `unsafe`. The caller makes a reference only

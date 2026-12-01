@@ -18,7 +18,7 @@ The **register map** is the table seen as a flat run of bytes, from address 0 to
 For a table struct `Regs`, the derives generate:
 
 - `Regs` itself, which stays a plain struct. It can be owned, borrowed and changed like any other struct. The derive adds `as_bytes`, `share` and `run_hooks` to it.
-- `RegsCell`, which holds a `Regs` that several contexts share, for example in a `static`. Every method on it takes `&self`. It has `get` and `set` for typed access from firmware code, and it implements [`RegisterMap`], so it has the byte methods of [`RegisterFile`] (`read`, `write`, `stage`, `commit_staged` and the rest) for the host side.
+- `RegsCell`, which holds a `Regs` that several contexts share, for example in a `static`. Every method on it takes `&self`. It has `get`, `set`, `get_elems` and `set_elems` for typed access from firmware code, and it implements [`RegisterMap`], so it has the byte methods of [`RegisterFile`] (`read`, `write`, `stage`, `commit_staged` and the rest) for the host side.
 - An `addr` module next to the table, with one `u16` constant per field, for example `addr::config::limits::MAX_RATIO`.
 - A `field` module next to the table, with one [`Field`] token per field, for example `field::config::limits::MAX_RATIO`. A token is what `get` and `set` take.
 - `Regs::FIELDS`, a list of [`FieldDesc`] (name, address, width, kind, bounds) that a host tool can export.

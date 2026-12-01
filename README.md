@@ -112,7 +112,7 @@ The guide is in [`control-table/docs`](control-table/docs), one file per topic. 
 | [The model](control-table/docs/overview.md) | Fields, blocks, sections and tables, and what the derives generate. |
 | [Laying out a table](control-table/docs/layout.md) | Padding, reserved bytes, room to grow, and where each struct goes. |
 | [Two ways to hold a table](control-table/docs/holding.md) | The plain struct with ordinary borrows, and the shared cell for a `static`. |
-| [Reading and setting a field](control-table/docs/fields.md) | `get`, `set` and field tokens on the firmware side. |
+| [Reading and setting a field](control-table/docs/fields.md) | `get`, `set`, runs of array elements and field tokens on the firmware side. |
 | [Reading and writing bytes](control-table/docs/bytes.md) | `read`, `write` and the checks a host write passes. |
 | [Staged writes](control-table/docs/staging.md) | Checking writes when they arrive and storing them later, with snapshots. |
 | [Write hooks](control-table/docs/hooks.md) | Calling firmware code for the fields a write changed. |
