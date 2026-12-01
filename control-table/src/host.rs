@@ -156,7 +156,7 @@ pub struct Variant {
 /// One named flag of a flags field, its name and its bits.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Flag {
-    /// The flag's name as written in the `bitflags!` block.
+    /// The flag's name as written in `bitflags!`.
     pub name: String,
     /// The flag's bits. A composite flag has more than one bit set.
     pub mask: u32,

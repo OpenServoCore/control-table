@@ -4,9 +4,11 @@
 // `max_ones` keys").
 #![allow(unused)]
 
+#[derive(Copy, Clone, control_table::Flags)]
+pub struct Limit(u8);
+
 bitflags::bitflags! {
-    #[derive(Copy, Clone, control_table::Flags)]
-    pub struct Limit: u8 {
+    impl Limit: u8 {
         const CEILING = 1;
     }
 }

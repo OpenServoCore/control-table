@@ -164,9 +164,10 @@
 //!
 //! ## Flag sets
 //!
-//! Turn on the `bitflags` feature, add `bitflags` 2 to the project's
-//! `Cargo.toml`, and put `Flags` in the derive list inside a `bitflags!` block.
-//! The type is then a field type like an enum, and a field of it needs no
+//! Turn on the `bitflags` feature and add `bitflags` 2 to the project's
+//! `Cargo.toml`. Declare the type as a struct that holds one integer, derive
+//! `Flags` on it, and give it its flags with `bitflags! { impl ... }`. The
+//! type is then a field type like an enum, and a field of it needs no
 //! attribute.
 //!
 //! ```
@@ -175,9 +176,11 @@
 //! use bitflags::bitflags;
 //! use control_table::{Block, Error, Flags, RegisterFile, Table, ValidationKind};
 //!
+//! #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+//! pub struct Fault(u8);
+//!
 //! bitflags! {
-//!     #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-//!     pub struct Fault: u8 {
+//!     impl Fault: u8 {
 //!         const OVER_CURRENT = 1 << 0;
 //!         const OVER_TEMP = 1 << 1;
 //!         const STALL = 1 << 2;
@@ -821,8 +824,8 @@
 //! - Use a field token on a table that does not hold its section.
 //! - Call `get` or `set` with a field wider than 4 bytes.
 //! - Write a layout or an enum description by hand. [`RegisterMap`],
-//!   [`HasAllowed`], [`Scalar`] and [`SectionOf`] are `unsafe` traits, and
-//!   only the derives implement them.
+//!   [`Scalar`] and [`SectionOf`] are `unsafe` traits, and only the derives
+//!   implement them.
 //! - Compare a field against another field (`le = &addr`, and the like) that
 //!   is not one field of the same width. The Table derive fails the build.
 //!
@@ -859,13 +862,12 @@
 //! - [`RegisterFile::span`] returns a raw pointer to a run of bytes. The
 //!   caller reads it with DMA or with one load per field, and never turns it
 //!   into a slice while a store can happen.
-//! - [`RegisterMap`], [`HasAllowed`], [`Scalar`] and [`SectionOf`] are
-//!   `unsafe` traits, and so is the hidden `TypeRules` that the `Enum` and
-//!   `Flags` derives implement. The hidden functions `Field::new`, `View::new`,
-//!   `View::new_split`, `View::read_fixed`, `rules::check_cmp` and
-//!   `rules::check_allowed` are `unsafe fn`. The checks and the typed access
-//!   trust what these say. They are for the derives' generated code only, so
-//!   no other code implements or calls them.
+//! - [`RegisterMap`], [`Scalar`] and [`SectionOf`] are `unsafe` traits, and
+//!   so are the hidden traits that the derives implement. [`Field`]'s
+//!   constructor and the functions in the hidden `__private` module that
+//!   read or write table bytes are `unsafe fn`. The checks and the typed
+//!   access trust what these say. They are for the derives' generated code
+//!   only, so no other code implements or calls them.
 //!
 //! ## Rules about meaning
 //!
@@ -959,7 +961,7 @@ mod view;
 mod flags;
 
 pub use error::{Error, ValidationKind};
-pub use field::{Field, HasAllowed, Scalar, SectionOf};
+pub use field::{Field, Scalar, SectionOf};
 pub use stage::{Snapshot, StagedWrites};
 
 #[cfg(feature = "bitflags")]

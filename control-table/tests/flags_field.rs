@@ -1,4 +1,4 @@
-//! A `bitflags` type as a table field, through `#[derive(Flags)]` (feature
+//! A flags type as a table field, through `#[derive(Flags)]` (feature
 //! `bitflags`): the mask rule on host writes, typed `get` / `set`, the
 //! descriptor's flag names, and a read-only field with names and no rule.
 
@@ -7,9 +7,11 @@ use control_table::{
     ValidationKind,
 };
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Fault(u16);
+
 bitflags::bitflags! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Fault: u16 {
+    impl Fault: u16 {
         const OVER_CURRENT = 1 << 0;
         const OVER_TEMP = 1 << 1;
         const STALL = 1 << 2;
@@ -21,17 +23,21 @@ bitflags::bitflags! {
     }
 }
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Caps(u32);
+
 bitflags::bitflags! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Caps: u32 {
+    impl Caps: u32 {
         const TEL_ROWS = 1 << 0;
         const EXPERIMENT = 1 << 1;
     }
 }
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Limit(u8);
+
 bitflags::bitflags! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Limit: u8 {
+    impl Limit: u8 {
         const CEILING = 1 << 0;
         const YIELD = 1 << 1;
         const ENDSTOP = 1 << 2;
@@ -39,15 +45,17 @@ bitflags::bitflags! {
 }
 
 // Every bit known (bitflags' idiom for bits defined elsewhere): no rule.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Raw(u8);
+
 bitflags::bitflags! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Raw: u8 {
+    impl Raw: u8 {
         const LOW = 1 << 0;
         const _ = !0;
     }
 }
 
-// The `impl` form of `bitflags!` over a struct of the user's own.
+// `#[repr(transparent)]` is allowed and changes nothing.
 #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
 #[repr(transparent)]
 pub struct Ext(u8);
@@ -232,7 +240,7 @@ fn flags_descriptor_lists_named_flags_in_order() {
 }
 
 #[test]
-fn every_existing_field_kind_is_unchanged() {
+fn an_enum_keeps_its_kind_and_a_flags_array_is_bytes() {
     let mode = Regs::FIELDS.iter().find(|d| d.name == "mode").unwrap();
     assert!(matches!(mode.kind, FieldKind::Enum(v) if v.len() == 2));
     let per_axis = Regs::FIELDS.iter().find(|d| d.name == "per_axis").unwrap();
@@ -262,7 +270,7 @@ fn all_bits_known_flags_get_no_rule() {
 }
 
 #[test]
-fn impl_form_flags_type_is_a_field() {
+fn a_transparent_flags_type_is_a_field() {
     let regs = RegsCell::new();
     regs.write(a::EXT, &[0x03]).unwrap();
     assert_eq!(regs.get(f::EXT), Ext::A | Ext::B);

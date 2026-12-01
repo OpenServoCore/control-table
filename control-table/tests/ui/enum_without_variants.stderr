@@ -1,0 +1,13 @@
+error: Enum derive requires at least one variant: a field needs a starting value
+ --> tests/ui/enum_without_variants.rs:5:1
+  |
+5 | #[repr(u8)]
+  | ^
+
+error[E0084]: unsupported representation for zero-variant enum
+ --> tests/ui/enum_without_variants.rs:5:8
+  |
+5 | #[repr(u8)]
+  |        ^^
+6 | enum Never {}
+  | ---------- zero-variant enum

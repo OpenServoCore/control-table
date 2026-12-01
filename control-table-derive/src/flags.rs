@@ -3,57 +3,47 @@ use quote::quote;
 use syn::spanned::Spanned;
 use syn::{Data, DeriveInput, Fields, Type};
 
-const NOT_BITFLAGS: &str = "`Flags` can only be derived for the struct of a `bitflags!` block. \
-     Put `Flags` in the derive list inside `bitflags!`.";
+const SHAPE: &str = "`Flags` is derived on a struct that holds one integer, like \
+     `pub struct Fault(u8);`. Declare the struct outside `bitflags!` and give it its flags with \
+     `bitflags! { impl Fault: u8 { ... } }`. The integer is a `u8`, `u16`, `u32`, `i8`, `i16` \
+     or `i32`.";
 
 pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let ty = &input.ident;
     let Data::Struct(s) = &input.data else {
-        return Err(syn::Error::new(input.span(), NOT_BITFLAGS));
+        return Err(syn::Error::new(input.span(), SHAPE));
     };
     let Fields::Unnamed(f) = &s.fields else {
-        return Err(syn::Error::new(input.span(), NOT_BITFLAGS));
+        return Err(syn::Error::new(input.span(), SHAPE));
     };
     if f.unnamed.len() != 1 {
-        return Err(syn::Error::new(f.span(), NOT_BITFLAGS));
+        return Err(syn::Error::new(f.span(), SHAPE));
     }
+    // The struct `bitflags!` declares by itself has a field of a type the
+    // macro keeps private, so only the user's own struct over an integer can
+    // be checked here.
     let inner = &f.unnamed[0].ty;
-    if !is_flags_storage(inner) {
-        return Err(syn::Error::new(
-            inner.span(),
-            "The field of a `Flags` type must be the one `bitflags!` writes, or a `u8`, `u16`, \
-             `u32`, `i8`, `i16` or `i32`. Declare the type inside `bitflags!`, or give it one \
-             of those integers.",
-        ));
+    if !is_small_int(inner) {
+        return Err(syn::Error::new(inner.span(), SHAPE));
     }
     let flags = quote!(<#ty as ::control_table::__private::Flags>);
-    // A field spelled through `PublicFlags` must be the internal type that
-    // `bitflags!` itself wrote for this type.
-    let same_field = if is_primitive_int(inner) {
-        quote!()
-    } else {
-        quote! {
-            const _: fn(#inner) -> <#ty as ::control_table::__private::PublicFlags>::Internal = |x| x;
-        }
-    };
     Ok(quote! {
-        #same_field
+        // The field is the integer its name says, and the type's bits are
+        // that integer too.
+        const _: fn(#inner) -> #flags::Bits = |x| x;
 
         const _: () = {
             let size = ::core::mem::size_of::<#ty>();
             assert!(
                 size == ::core::mem::size_of::<#inner>()
-                    && size == ::core::mem::size_of::<#flags::Bits>()
-                    && ::core::mem::align_of::<#ty>() == size
-                    && (size == 1 || size == 2 || size == 4),
-                "A `Flags` type must be 1, 2 or 4 bytes, the size of its bits, and aligned to \
-                 its size. Give it bits of `u8`, `u16` or `u32`.",
+                    && ::core::mem::align_of::<#ty>() == size,
+                "A `Flags` type must be as large as its integer and aligned to its size.",
             );
         };
 
-        // SAFETY: one field of the type's size (asserted above), a primitive
-        // integer or the internal type `bitflags!` writes, which is
-        // `repr(transparent)` over one. Every bit pattern is a valid value.
+        // SAFETY: the struct is one integer of 1, 2 or 4 bytes and nothing
+        // else (the size assert above), so every bit pattern is a valid
+        // value and it is aligned to its size.
         unsafe impl ::control_table::Scalar for #ty {}
 
         // SAFETY: as above, so `ALLOWED` is `None`.
@@ -90,28 +80,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     })
 }
 
-/// A primitive integer of 1, 2 or 4 bytes, or the
-/// `<X as ::bitflags::__private::PublicFlags>::Internal` field that
-/// `bitflags!` writes. That internal type is `repr(transparent)` over the
-/// bits, which is what makes the type `Scalar`. Any other field could hold
-/// bytes that are not a valid value.
-fn is_flags_storage(ty: &Type) -> bool {
-    if is_primitive_int(ty) {
-        return true;
-    }
-    let Type::Path(tp) = ty else { return false };
-    let segs: Vec<String> = tp
-        .path
-        .segments
-        .iter()
-        .map(|s| s.ident.to_string())
-        .collect();
-    tp.qself.is_some()
-        && segs.last().is_some_and(|s| s == "Internal")
-        && segs.iter().any(|s| s == "PublicFlags")
-}
-
-fn is_primitive_int(ty: &Type) -> bool {
+/// A primitive integer of 1, 2 or 4 bytes.
+fn is_small_int(ty: &Type) -> bool {
     let Type::Path(tp) = ty else { return false };
     tp.path.get_ident().is_some_and(|i| {
         matches!(

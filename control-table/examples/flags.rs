@@ -8,10 +8,12 @@ use bitfield_struct::bitfield;
 use bitflags::bitflags;
 use control_table::{Block, Error, FieldKind, Flags, RegisterFile, Table, ValidationKind};
 
+/// The faults the firmware can stop on.
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Fault(u8);
+
 bitflags! {
-    /// The faults the firmware can stop on.
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Fault: u8 {
+    impl Fault: u8 {
         const OVER_CURRENT = 1 << 0;
         const OVER_TEMP = 1 << 1;
         const STALL = 1 << 2;

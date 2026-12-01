@@ -1,0 +1,12 @@
+error: `Flags` is derived on a struct that holds one integer, like `pub struct Fault(u8);`. Declare the struct outside `bitflags!` and give it its flags with `bitflags! { impl Fault: u8 { ... } }`. The integer is a `u8`, `u16`, `u32`, `i8`, `i16` or `i32`.
+  --> tests/ui_flags/flags_derive_in_bitflags_macro.rs:7:1
+   |
+ 7 | / bitflags::bitflags! {
+ 8 | |     #[derive(Copy, Clone, control_table::Flags)]
+ 9 | |     pub struct Fault: u8 {
+10 | |         const STALL = 1;
+11 | |     }
+12 | | }
+   | |_^
+   |
+   = note: this error originates in the macro `$crate::__declare_public_bitflags` which comes from the expansion of the macro `bitflags::bitflags` (in Nightly builds, run with -Z macro-backtrace for more info)

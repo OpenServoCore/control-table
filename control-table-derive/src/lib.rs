@@ -236,16 +236,17 @@ pub fn derive_block(input: TokenStream) -> TokenStream {
         .into()
 }
 
-/// Derives the list of valid values for a `#[repr(u8)]` enum.
+/// Makes a `#[repr(u8)]` enum a table field.
 ///
 /// A block field of this type only takes a byte that is one of the variants.
-/// Any other byte is refused with `ValidationKind::Enum`.
+/// Any other byte is refused with `ValidationKind::Enum`. The field starts
+/// at the `#[default]` variant, or at the first variant when none is marked.
 ///
 /// ```
-/// use control_table::{Enum, HasAllowed};
+/// use control_table::{Block, Enum, Error, FieldKind, RegisterFile, Table, ValidationKind};
 ///
 /// #[repr(u8)]
-/// #[derive(Copy, Clone, Default, Enum)]
+/// #[derive(Copy, Clone, PartialEq, Debug, Default, Enum)]
 /// pub enum Mode {
 ///     Off = 0,
 ///     #[default]
@@ -253,40 +254,66 @@ pub fn derive_block(input: TokenStream) -> TokenStream {
 ///     Run = 5,
 /// }
 ///
-/// assert_eq!(Mode::ALLOWED, &[0, 2, 5]);
-/// assert_eq!(<Mode as HasAllowed>::VARIANTS[1].name, "Hold");
-/// assert!(matches!(Mode::new(), Mode::Hold));
+/// #[repr(C)]
+/// #[derive(Block)]
+/// pub struct Drive {
+///     pub mode: Mode,
+/// }
+///
+/// mod control {
+///     use super::Drive;
+///     use control_table::Section;
+///
+///     #[repr(C)]
+///     #[derive(Section)]
+///     #[ct_section(base = 0, size = 1)]
+///     pub struct Control {
+///         pub drive: Drive,
+///     }
+/// }
+///
+/// #[repr(C)]
+/// #[derive(Table)]
+/// #[ct_table(size = 1)]
+/// pub struct Regs {
+///     pub control: control::Control,
+/// }
+///
+/// fn main() {
+///     let regs = RegsCell::new();
+///     let mode = field::control::drive::MODE;
+///     assert_eq!(regs.get(mode), Mode::Hold);
+///
+///     regs.write(mode.addr(), &[5]).unwrap();
+///     assert_eq!(regs.get(mode), Mode::Run);
+///     let refused = regs.write(mode.addr(), &[1]);
+///     assert_eq!(refused, Err(Error::ValidationError(ValidationKind::Enum)));
+///
+///     // The descriptor has the variant names, for a host tool.
+///     let FieldKind::Enum(variants) = Regs::FIELDS[0].kind else { panic!() };
+///     assert_eq!((variants[1].name, variants[1].value), ("Hold", 2));
+/// }
 /// ```
 ///
 /// # Requirements
 ///
 /// - An enum with `#[repr(u8)]`. No other repr is accepted.
-/// - Unit variants only. Discriminants can be written out or left to count
-///   up from 0.
+/// - Unit variants only, and at least one. Discriminants can be written out
+///   or left to count up from 0.
 /// - `Copy` and `Clone`, usually through `#[derive(Copy, Clone)]`. The cell's
 ///   `get` and `set` move the value by copy.
 ///
-/// # Attributes
-///
-/// `#[ct_enum]` is reserved. The derive accepts it and reads no options from
-/// it.
-///
-/// If the enum also derives `Default` and marks a variant `#[default]`,
-/// `new()` returns that variant.
+/// The derive reads `#[default]` on a variant, the same attribute that
+/// `#[derive(Default)]` uses. It has no attribute of its own.
 ///
 /// # What it generates
 ///
-/// - `const ALLOWED: &[u8]`, the discriminant of every variant in
-///   declaration order.
-/// - An impl of `control_table::HasAllowed`, with `ALLOWED` and `VARIANTS`
-///   (the name and value of every variant, for descriptors).
 /// - An impl of `control_table::Scalar`, so the cell's `get` and `set` take
 ///   the token of a field of this type.
-/// - `const fn new()`, which returns the `#[default]` variant, or the first
-///   variant when none is marked. An enum with no variants gets no `new()`.
-/// - A hidden impl that the `Block` derive reads, with the same starting
-///   value, `ALLOWED` and `VARIANTS`. An enum with no variants gets none, so
-///   it cannot be a field.
+/// - A hidden impl that the `Block` derive reads, with the starting value,
+///   the valid bytes and the variant names.
+///
+/// It adds nothing else to the enum itself.
 ///
 /// # Compile errors
 ///
@@ -294,13 +321,10 @@ pub fn derive_block(input: TokenStream) -> TokenStream {
 ///   requires #[repr(u8)]").
 /// - The type is not an enum ("Enum can only be derived for enums").
 /// - A variant has fields ("Enum derive requires unit variants only").
+/// - The enum has no variants ("Enum derive requires at least one variant").
 /// - The enum is not `Copy` (E0277, "the trait bound `Mode: Copy` is not
 ///   satisfied").
-///
-/// `HasAllowed` is an `unsafe` trait, so a hand-written impl fails with
-/// E0200 ("the trait `HasAllowed` requires an `unsafe impl` declaration").
-/// Use the derive.
-#[proc_macro_derive(Enum, attributes(ct_enum))]
+#[proc_macro_derive(Enum)]
 pub fn derive_enum(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     enums::expand(&input)
@@ -606,18 +630,21 @@ pub fn derive_table(input: TokenStream) -> TokenStream {
 /// Makes a `bitflags` type a table field. It needs the `bitflags` feature of
 /// `control-table`.
 ///
-/// Put `Flags` in the derive list inside `bitflags!`. A block field of the
-/// type then needs no attribute. The host can only set the bits the type
-/// defines, `get` and `set` move the field with one load or one store, and
-/// the field's descriptor lists the flag names.
+/// Declare the type as a struct that holds one integer, derive `Flags` on
+/// it, and give it its flags with `bitflags! { impl Name: u8 { ... } }`. A
+/// block field of the type then needs no attribute. The host can only set
+/// the bits the type defines, `get` and `set` move the field with one load
+/// or one store, and the field's descriptor lists the flag names.
 ///
 /// ```
 /// use bitflags::bitflags;
 /// use control_table::{Block, Error, FieldKind, Flags, RegisterFile, Table, ValidationKind};
 ///
+/// #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+/// pub struct Fault(u8);
+///
 /// bitflags! {
-///     #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-///     pub struct Fault: u8 {
+///     impl Fault: u8 {
 ///         const OVER_CURRENT = 1 << 0;
 ///         const OVER_TEMP = 1 << 1;
 ///         const STALL = 1 << 2;
@@ -673,22 +700,23 @@ pub fn derive_table(input: TokenStream) -> TokenStream {
 ///
 /// - The `bitflags` feature of `control-table`, and `bitflags` 2 in the
 ///   project's own `Cargo.toml`.
-/// - The struct that `bitflags!` declares, or a hand-written tuple struct
-///   with one integer field (`u8`, `u16`, `u32`, `i8`, `i16` or `i32`) that
-///   gets its flags from `bitflags! { impl Name: u8 { ... } }`.
-/// - Bits of 1, 2 or 4 bytes.
+/// - A tuple struct with one field, a `u8`, `u16`, `u32`, `i8`, `i16` or
+///   `i32`, that gets its flags from `bitflags! { impl Name: u8 { ... } }`
+///   with the same integer.
 /// - `Copy` and `Clone`, usually in the same derive list. The cell's `get`
 ///   and `set` move the value by copy.
 ///
+/// The struct is declared outside `bitflags!`. A struct that the macro
+/// declares itself, as in `bitflags! { pub struct Fault: u8 { ... } }`, has
+/// a field of a type the macro keeps private, so the derive refuses it. This
+/// is the form `bitflags` documents for a derive from another crate.
+///
 /// # What it checks at build time
 ///
-/// The type's size must be 1, 2 or 4 bytes and equal to the size of its
-/// bits, and its alignment must equal its size. These make one field of the
-/// type the same bytes as its bits, so every bit pattern is a valid value.
-///
-/// The derive cannot see inside the internal type that `bitflags!` writes. It
-/// trusts that a field spelled like that type is that type. `bitflags` makes
-/// it `#[repr(transparent)]` over the bits.
+/// The struct's one field is the integer it names, the type's bits are the
+/// same integer, and the struct is as large as the integer and aligned to
+/// its size. So a value of the type is the same bytes as its integer, and
+/// every bit pattern is a valid value.
 ///
 /// # Rules on a field of the type
 ///
@@ -724,13 +752,11 @@ pub fn derive_table(input: TokenStream) -> TokenStream {
 ///
 /// # Compile errors
 ///
-/// - The type is not a tuple struct with one field ("`Flags` can only be
-///   derived for the struct of a `bitflags!` block").
-/// - The field is not the one `bitflags!` writes or an integer ("The field of
-///   a `Flags` type must be the one `bitflags!` writes, or a `u8`, `u16`,
-///   `u32`, `i8`, `i16` or `i32`").
-/// - Bits wider than 4 bytes, like `u64` (E0080, "A `Flags` type must be 1, 2
-///   or 4 bytes, the size of its bits, and aligned to its size").
+/// - The type is not a tuple struct with one small integer ("`Flags` is
+///   derived on a struct that holds one integer, like
+///   `pub struct Fault(u8);`"). A struct that `bitflags!` declares itself and
+///   bits wider than 4 bytes, like `u64`, get this error too.
+/// - The struct's integer is not the type of its bits (E0308).
 ///
 /// Using the type wrong in a block fails too:
 ///
