@@ -2,7 +2,7 @@
 //! round trip through the reader, and a device file that wraps the field
 //! list in its own header.
 
-use control_table::host::{self, Descriptor, Field, Kind, Value};
+use control_table::host::{self, Descriptor, FieldInfo, Kind, Value};
 use control_table::{Block, Enum, Flags, RegisterFile, Table};
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,7 @@ pub struct Every {
     pub fault_mask: Fault,
     pub points: [u16; 2],
     pub gain: f32,
+    pub total: u64,
 }
 
 mod main_section {
@@ -44,7 +45,7 @@ mod main_section {
 
     #[repr(C)]
     #[derive(Section)]
-    #[ct_section(base = 0, size = 16)]
+    #[ct_section(base = 0, size = 24)]
     pub struct Main {
         pub every: Every,
     }
@@ -52,17 +53,17 @@ mod main_section {
 
 #[repr(C)]
 #[derive(Table)]
-#[ct_table(size = 16)]
+#[ct_table(size = 24)]
 pub struct Regs {
     pub main_section: main_section::Main,
 }
 
 fn fresh() -> Descriptor {
-    Descriptor::new(&Regs::FIELDS, size_of::<Regs>())
+    Descriptor::of::<RegsCell>()
 }
 
 const EXPORT: &str = r#"{
-  "table_size": 16,
+  "table_size": 24,
   "fields": [
     {
       "name": "model",
@@ -129,15 +130,23 @@ const EXPORT: &str = r#"{
       "name": "points",
       "addr": 8,
       "width": 4,
+      "count": 2,
       "access": "rw",
-      "kind": "bytes"
+      "kind": "uint"
     },
     {
       "name": "gain",
       "addr": 12,
       "width": 4,
       "access": "rw",
-      "kind": "bytes"
+      "kind": "float"
+    },
+    {
+      "name": "total",
+      "addr": 16,
+      "width": 8,
+      "access": "rw",
+      "kind": "uint"
     }
   ]
 }
@@ -146,6 +155,11 @@ const EXPORT: &str = r#"{
 #[test]
 fn export_writes_every_kind() {
     assert_eq!(host::to_json(&fresh()).unwrap(), EXPORT);
+}
+
+#[test]
+fn a_descriptor_from_the_plain_table_is_the_same() {
+    assert_eq!(Descriptor::new(Regs::FIELDS, size_of::<Regs>()), fresh());
 }
 
 #[test]
@@ -162,8 +176,9 @@ fn export_then_parse_is_equal() {
             Kind::Bool,
             Kind::Enum,
             Kind::Flags,
-            Kind::Bytes,
-            Kind::Bytes
+            Kind::Uint,
+            Kind::Float,
+            Kind::Uint
         ]
     );
 }
@@ -177,7 +192,12 @@ fn reader_codes_each_kind_against_the_table() {
         ("enabled", Value::Bool(true)),
         ("mode", Value::Enum(Mode::Run as u8)),
         ("fault_mask", Value::Uint(Fault::MOTOR.bits().into())),
-        ("points", Value::Bytes(vec![1, 2, 3, 4])),
+        (
+            "points",
+            Value::Array(vec![Value::Uint(0x0201), Value::Uint(0x0403)]),
+        ),
+        ("gain", Value::Float(0.25)),
+        ("total", Value::Uint(1 << 40)),
     ];
     for (name, value) in cases {
         let f = d.field(name).unwrap();
@@ -188,6 +208,11 @@ fn reader_codes_each_kind_against_the_table() {
         assert_eq!(host::decode(f, &back).unwrap(), value, "{name}");
     }
     assert_eq!(regs.get(field::main_section::every::OFFSET), -20);
+    assert_eq!(regs.get(field::main_section::every::GAIN), 0.25);
+    assert_eq!(
+        regs.get(field::main_section::every::POINTS.at(1).unwrap()),
+        0x0403
+    );
     assert_eq!(
         regs.get(field::main_section::every::FAULT_MASK),
         Fault::MOTOR
@@ -203,7 +228,7 @@ struct DeviceFile {
     firmware_major: u8,
     firmware_minor: u8,
     table_size: usize,
-    fields: Vec<Field>,
+    fields: Vec<FieldInfo>,
 }
 
 #[test]

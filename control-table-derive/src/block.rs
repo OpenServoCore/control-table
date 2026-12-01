@@ -380,16 +380,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         let kind = field_kind(ty);
         let (min, max) = field_bounds(name, &attrs.compares, attrs.abs)?;
         let writable_flag = !is_ro;
+        let elem = innermost(ty);
         field_descs.push(quote! {
-            ::control_table::descriptor::FieldDesc {
-                name: #name_str,
-                addr: #rel_addr,
-                width: ::core::mem::size_of::<#ty>() as u16,
-                writable: #writable_flag,
-                kind: #kind,
-                min: #min,
-                max: #max,
-            }
+            ::control_table::descriptor::FieldDesc::__new(
+                #name_str,
+                #rel_addr,
+                ::core::mem::size_of::<#ty>() as u16,
+                (::core::mem::size_of::<#ty>() / ::core::mem::size_of::<#elem>()) as u16,
+                #writable_flag,
+                #kind,
+                #min,
+                #max,
+            )
         });
 
         kept_upper.push(Ident::new(&name.to_string().to_uppercase(), name.span()));
@@ -937,34 +939,28 @@ fn cmp_width_signed(ty: &Type) -> syn::Result<(u8, bool)> {
     ))
 }
 
-/// Descriptor `kind` token for a field type, mirroring the runtime helpers:
-/// `bool` -> Bool; unsigned ints -> UInt; signed ints -> Int; floats and
-/// arrays -> Bytes (no Float kind, none exist in tables); any other path type
-/// -> `<Ty as TypeRules>::KIND`, which is `Enum` or `Flags`.
+/// Descriptor `kind` token for a field type. An array has the kind of its
+/// innermost element. `bool` is Bool, unsigned integers are Uint, signed ones
+/// Int, floats Float, and any other path type gives
+/// `<Ty as TypeRules>::KIND`, which is `Enum` or `Flags`.
 fn field_kind(ty: &Type) -> TokenStream2 {
-    if let Type::Array(_) = ty {
-        return quote!(::control_table::descriptor::FieldKind::Bytes);
-    }
-    if let Type::Path(tp) = ty
+    let elem = innermost(ty);
+    let kind = |k: &str| {
+        let k = quote::format_ident!("{}", k);
+        quote!(::control_table::descriptor::FieldKind::#k)
+    };
+    if let Type::Path(tp) = elem
         && let Some(ident) = tp.path.get_ident()
     {
         match ident.to_string().as_str() {
-            "bool" => return quote!(::control_table::descriptor::FieldKind::Bool),
-            "u8" | "u16" | "u32" | "u64" | "u128" => {
-                return quote!(::control_table::descriptor::FieldKind::UInt);
-            }
-            "i8" | "i16" | "i32" | "i64" | "i128" => {
-                return quote!(::control_table::descriptor::FieldKind::Int);
-            }
-            "f32" | "f64" => return quote!(::control_table::descriptor::FieldKind::Bytes),
+            "bool" => return kind("Bool"),
+            "u8" | "u16" | "u32" | "u64" | "u128" => return kind("Uint"),
+            "i8" | "i16" | "i32" | "i64" | "i128" => return kind("Int"),
+            "f32" | "f64" => return kind("Float"),
             _ => {}
         }
     }
-    let Type::Path(tp) = ty else {
-        return quote!(::control_table::descriptor::FieldKind::Bytes);
-    };
-    let path = &tp.path;
-    quote!(<#path as ::control_table::__private::TypeRules>::KIND)
+    quote!(<#elem as ::control_table::__private::TypeRules>::KIND)
 }
 
 /// Descriptor `(min, max)` tokens from a field's compare clauses. Only

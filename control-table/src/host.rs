@@ -10,7 +10,7 @@
 //! On the reading side, [`Descriptor::parse`] reads the JSON back and
 //! [`Descriptor::field`] finds a field by name. [`decode`] turns the bytes
 //! of a field into a [`Value`], and [`encode`] turns a [`Value`] into the
-//! bytes to write.
+//! bytes to write. An array field is a [`Value::Array`] of its elements.
 //!
 //! ```
 //! # use control_table::{Block, Table};
@@ -42,7 +42,7 @@
 //! # }
 //!
 //! # fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>()))?;
+//! let json = host::to_json(&Descriptor::of::<RegsCell>())?;
 //!
 //! let regs = Descriptor::parse(&json)?;
 //! let ratio = regs.field("max_ratio").unwrap();
@@ -62,6 +62,7 @@ use std::vec::Vec;
 
 use serde::{Deserialize, Serialize};
 
+use crate::RegisterMap;
 use crate::descriptor::{FieldDesc, FieldKind};
 
 /// The descriptors of one table, with owned strings.
@@ -72,25 +73,32 @@ use crate::descriptor::{FieldDesc, FieldKind};
 /// [`parse`](Self::parse) skips keys it does not know, so that file still
 /// reads as a `Descriptor`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Descriptor {
     /// Size of the register map in bytes.
     pub table_size: usize,
     /// Every field that is not skipped, in address order.
-    pub fields: Vec<Field>,
+    pub fields: Vec<FieldInfo>,
 }
 
 /// One field of a table, as a host reads it from a descriptor file.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Field {
+#[non_exhaustive]
+pub struct FieldInfo {
     /// The field's name as written in the block struct.
     pub name: String,
     /// The field's address in the register map.
     pub addr: u16,
-    /// Field width in bytes.
+    /// Size of the whole field in bytes. For an array that is all of its
+    /// elements together.
     pub width: u16,
+    /// Number of elements. It is 1 for a field that is not an array, and the
+    /// JSON leaves it out then.
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub count: u16,
     /// Whether the host can write the field.
     pub access: Access,
-    /// The type of value the field holds.
+    /// The type of value the field holds, or of one element of an array.
     pub kind: Kind,
     /// The smallest value the compare rules allow, inclusive. The JSON leaves
     /// it out when there is none.
@@ -110,6 +118,14 @@ pub struct Field {
     pub flags: Vec<Flag>,
 }
 
+fn one() -> u16 {
+    1
+}
+
+fn is_one(count: &u16) -> bool {
+    *count == 1
+}
+
 /// Whether the host can write a field. The JSON spells it `"ro"` or `"rw"`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -120,27 +136,28 @@ pub enum Access {
     Rw,
 }
 
-/// The type of value a field holds, as in [`FieldKind`].
+/// The type of value a field holds, as in [`FieldKind`]. For an array it is
+/// the type of one element.
 ///
-/// The JSON spells it in lowercase, `"uint"`, `"int"`, `"bool"`, `"enum"`,
-/// `"flags"` or `"bytes"`.
+/// The JSON spells it in lowercase, `"uint"`, `"int"`, `"float"`, `"bool"`,
+/// `"enum"` or `"flags"`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
+#[non_exhaustive]
 pub enum Kind {
     /// An unsigned integer, little-endian.
     Uint,
     /// A signed integer, little-endian two's complement.
     Int,
+    /// An IEEE 754 float, little-endian, of 4 or 8 bytes.
+    Float,
     /// One byte that is 0 or 1.
     Bool,
-    /// One byte that is one of the field's [`variants`](Field::variants).
+    /// One byte that is one of the field's [`variants`](FieldInfo::variants).
     Enum,
-    /// A set of bits as wide as the field. The field's
-    /// [`flags`](Field::flags) name them. The host reads and writes it as an
-    /// unsigned integer.
+    /// A set of bits. The field's [`flags`](FieldInfo::flags) name them. The
+    /// host reads and writes it as an unsigned integer.
     Flags,
-    /// Raw bytes. Arrays and floats are `Bytes`.
-    Bytes,
 }
 
 /// One variant of an enum field, its name and its value.
@@ -163,15 +180,21 @@ pub struct Flag {
 }
 
 impl Descriptor {
-    /// Builds the descriptor of a table from its `FIELDS` and its size.
+    /// Builds the descriptor of a table from its cell type.
     ///
-    /// For a table struct `Regs`, call it as
-    /// `Descriptor::new(&Regs::FIELDS, size_of::<Regs>())`. `FIELDS` is a
-    /// constant of the table struct itself, so this takes it as an argument.
+    /// For a table struct `Regs`, call it as `Descriptor::of::<RegsCell>()`.
+    pub fn of<M: RegisterMap + ?Sized>() -> Self {
+        Self::new(M::FIELDS, M::SIZE)
+    }
+
+    /// Builds a descriptor from a list of fields and a table size.
+    ///
+    /// [`of`](Self::of) does this for a whole table. Use this one for a part
+    /// of a table, or for a list that was changed on the way.
     pub fn new(fields: &[FieldDesc], table_size: usize) -> Self {
         Self {
             table_size,
-            fields: fields.iter().map(Field::from).collect(),
+            fields: fields.iter().map(FieldInfo::from).collect(),
         }
     }
 
@@ -181,16 +204,25 @@ impl Descriptor {
     }
 
     /// Returns the field with this name, or `None` when there is none.
-    pub fn field(&self, name: &str) -> Option<&Field> {
+    pub fn field(&self, name: &str) -> Option<&FieldInfo> {
         self.fields.iter().find(|f| f.name == name)
     }
 }
 
-impl Field {
+impl FieldInfo {
     /// The address one past the field's last byte. It is a `u32`, so a
     /// field that ends at the top of the address range still fits.
     pub fn end(&self) -> u32 {
         u32::from(self.addr) + u32::from(self.width)
+    }
+
+    /// Size of one element in bytes. For a field that is not an array it is
+    /// the field's [`width`](Self::width).
+    pub fn elem_width(&self) -> u16 {
+        match self.count {
+            0 => 0,
+            n => self.width / n,
+        }
     }
 
     /// Returns the variant with this value, or `None` when the field has
@@ -200,15 +232,15 @@ impl Field {
     }
 }
 
-impl From<&FieldDesc> for Field {
+impl From<&FieldDesc> for FieldInfo {
     fn from(d: &FieldDesc) -> Self {
         let mut variants = Vec::new();
         let mut flags = Vec::new();
         let kind = match d.kind {
-            FieldKind::UInt => Kind::Uint,
+            FieldKind::Uint => Kind::Uint,
             FieldKind::Int => Kind::Int,
+            FieldKind::Float => Kind::Float,
             FieldKind::Bool => Kind::Bool,
-            FieldKind::Bytes => Kind::Bytes,
             FieldKind::Enum(vs) => {
                 variants = vs
                     .iter()
@@ -234,6 +266,7 @@ impl From<&FieldDesc> for Field {
             name: d.name.to_owned(),
             addr: d.addr,
             width: d.width,
+            count: d.count,
             access: if d.writable { Access::Rw } else { Access::Ro },
             kind,
             min: d.min.map(i64::from),
@@ -284,6 +317,7 @@ pub fn check_file(path: impl AsRef<Path>, json: &str) -> Result<(), CheckError> 
 
 /// Why [`check_file`] failed.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum CheckError {
     /// The file could not be read.
     Read {
@@ -327,37 +361,50 @@ impl std::error::Error for CheckError {
 }
 
 /// A field's value, with the variant that goes with the field's [`Kind`].
-///
-/// A [`Flags`](Kind::Flags) field holds a [`Uint`](Value::Uint).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Value {
     /// The value of a [`Uint`](Kind::Uint) or [`Flags`](Kind::Flags) field.
     Uint(u64),
     /// The value of an [`Int`](Kind::Int) field.
     Int(i64),
+    /// The value of a [`Float`](Kind::Float) field. A 4-byte field holds an
+    /// `f32`, which every `f64` here came from or is rounded to.
+    Float(f64),
     /// The value of a [`Bool`](Kind::Bool) field.
     Bool(bool),
     /// The raw discriminant of an [`Enum`](Kind::Enum) field.
-    /// [`Field::variant`] gives its name.
+    /// [`FieldInfo::variant`] gives its name.
     Enum(u8),
-    /// The bytes of a [`Bytes`](Kind::Bytes) field.
-    Bytes(Vec<u8>),
+    /// The elements of an array field, each a value of the field's kind.
+    Array(Vec<Value>),
 }
 
 /// Why [`decode`] or [`encode`] refused a value.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum CodecError {
     /// The field is read-only for the host.
     ReadOnly,
-    /// The value's variant does not go with the field's kind.
+    /// The value's variant does not go with the field's kind, or an array
+    /// value was given for a field that is not an array, or the other way
+    /// around.
     Kind,
-    /// The field is an integer of a width other than 1, 2 or 4 bytes.
+    /// The field's kind has no value of this many bytes. An integer is 1, 2,
+    /// 4 or 8 bytes, a float 4 or 8, and a `bool` or an enum 1.
     Width(u16),
-    /// The number of bytes does not fit the field.
+    /// The number of bytes is not the field's width.
     Length {
         /// The field's width.
         want: u16,
         /// The number of bytes given.
+        got: usize,
+    },
+    /// The number of elements is not the array field's count.
+    Count {
+        /// The field's count.
+        want: u16,
+        /// The number of elements given.
         got: usize,
     },
     /// The value does not fit in the field's width.
@@ -367,11 +414,16 @@ pub enum CodecError {
 impl fmt::Display for CodecError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            CodecError::ReadOnly => write!(f, "read-only"),
-            CodecError::Kind => write!(f, "value does not match the field kind"),
-            CodecError::Width(w) => write!(f, "unsupported scalar width {w}"),
-            CodecError::Length { want, got } => write!(f, "wants {want} B, got {got}"),
-            CodecError::Overflow => write!(f, "value overflows the field"),
+            CodecError::ReadOnly => write!(f, "the field is read-only"),
+            CodecError::Kind => write!(f, "the value does not match the field's kind"),
+            CodecError::Width(w) => write!(f, "the field's kind has no value of {w} bytes"),
+            CodecError::Length { want, got } => {
+                write!(f, "the field is {want} bytes, got {got}")
+            }
+            CodecError::Count { want, got } => {
+                write!(f, "the field has {want} elements, got {got}")
+            }
+            CodecError::Overflow => write!(f, "the value does not fit in the field"),
         }
     }
 }
@@ -380,95 +432,123 @@ impl std::error::Error for CodecError {}
 
 /// Turns the bytes of a field, as read from the table, into a [`Value`].
 ///
-/// An integer, enum or flags field needs at least `width` bytes, and extra
-/// bytes are ignored. A `Bytes` field takes the bytes as they are.
-pub fn decode(field: &Field, bytes: &[u8]) -> Result<Value, CodecError> {
-    Ok(match field.kind {
-        Kind::Uint | Kind::Flags => Value::Uint(scalar_le(field, bytes)?),
-        Kind::Int => {
-            let raw = scalar_le(field, bytes)?;
-            Value::Int(match field.width {
-                1 => raw as u8 as i8 as i64,
-                2 => raw as u16 as i16 as i64,
-                _ => raw as u32 as i32 as i64,
-            })
-        }
-        Kind::Bool => Value::Bool(bytes.first().copied().unwrap_or(0) != 0),
-        // Unsigned, so a discriminant past 127 does not sign-extend.
-        Kind::Enum => {
-            Value::Enum(u8::try_from(scalar_le(field, bytes)?).map_err(|_| CodecError::Overflow)?)
-        }
-        Kind::Bytes => Value::Bytes(bytes.to_vec()),
-    })
-}
-
-/// Turns a [`Value`] into exactly `width` bytes to write to the field.
-///
-/// It checks that the field is writable, that the value goes with the
-/// field's kind and that it fits the width. It does not check `min`, `max`,
-/// enum variants or flag bits. The table runs its own rules on the write, and
-/// its answer is the one that counts.
-pub fn encode(field: &Field, value: &Value) -> Result<Vec<u8>, CodecError> {
-    if field.access == Access::Ro {
-        return Err(CodecError::ReadOnly);
-    }
-    match (field.kind, value) {
-        (Kind::Uint | Kind::Flags, Value::Uint(v)) => write_uint(field, *v),
-        (Kind::Int, Value::Int(v)) => {
-            let (lo, hi) = match field.width {
-                1 => (i8::MIN as i64, i8::MAX as i64),
-                2 => (i16::MIN as i64, i16::MAX as i64),
-                4 => (i32::MIN as i64, i32::MAX as i64),
-                w => return Err(CodecError::Width(w)),
-            };
-            if *v < lo || *v > hi {
-                return Err(CodecError::Overflow);
-            }
-            Ok(v.to_le_bytes()[..field.width as usize].to_vec())
-        }
-        (Kind::Bool, Value::Bool(on)) => Ok(std::vec![*on as u8]),
-        (Kind::Enum, Value::Enum(v)) => write_uint(field, *v as u64),
-        (Kind::Bytes, Value::Bytes(b)) => {
-            if b.len() != field.width as usize {
-                return Err(CodecError::Length {
-                    want: field.width,
-                    got: b.len(),
-                });
-            }
-            Ok(b.clone())
-        }
-        _ => Err(CodecError::Kind),
-    }
-}
-
-fn scalar_le(field: &Field, bytes: &[u8]) -> Result<u64, CodecError> {
-    let w = field.width as usize;
-    if !matches!(w, 1 | 2 | 4) {
-        return Err(CodecError::Width(field.width));
-    }
-    if bytes.len() < w {
+/// `bytes` is the whole field, exactly [`width`](FieldInfo::width) bytes. An
+/// array field gives a [`Value::Array`] with one value per element.
+pub fn decode(field: &FieldInfo, bytes: &[u8]) -> Result<Value, CodecError> {
+    if bytes.len() != usize::from(field.width) {
         return Err(CodecError::Length {
             want: field.width,
             got: bytes.len(),
         });
     }
-    Ok(bytes[..w]
-        .iter()
-        .enumerate()
-        .fold(0u64, |v, (i, &b)| v | ((b as u64) << (8 * i))))
+    let w = field.elem_width();
+    if field.count == 1 {
+        return decode_one(field.kind, w, bytes);
+    }
+    if w == 0 {
+        return Err(CodecError::Width(w));
+    }
+    bytes
+        .chunks(usize::from(w))
+        .map(|elem| decode_one(field.kind, w, elem))
+        .collect::<Result<_, _>>()
+        .map(Value::Array)
 }
 
-fn write_uint(field: &Field, v: u64) -> Result<Vec<u8>, CodecError> {
-    let max = match field.width {
-        1 => u8::MAX as u64,
-        2 => u16::MAX as u64,
-        4 => u32::MAX as u64,
-        w => return Err(CodecError::Width(w)),
-    };
-    if v > max {
-        return Err(CodecError::Overflow);
+/// Turns a [`Value`] into the bytes to write to the field, exactly
+/// [`width`](FieldInfo::width) of them.
+///
+/// It checks that the field is writable, that the value goes with the
+/// field's kind and that it fits the width. An array field takes a
+/// [`Value::Array`] with one value per element. It does not check `min`,
+/// `max`, enum variants or flag bits. The table runs its own rules on the
+/// write, and its answer is the one that counts.
+pub fn encode(field: &FieldInfo, value: &Value) -> Result<Vec<u8>, CodecError> {
+    if field.access == Access::Ro {
+        return Err(CodecError::ReadOnly);
     }
-    Ok(v.to_le_bytes()[..field.width as usize].to_vec())
+    let w = field.elem_width();
+    match (field.count, value) {
+        (1, Value::Array(_)) => Err(CodecError::Kind),
+        (1, one) => encode_one(field.kind, w, one),
+        (count, Value::Array(elems)) => {
+            if elems.len() != usize::from(count) {
+                return Err(CodecError::Count {
+                    want: count,
+                    got: elems.len(),
+                });
+            }
+            let mut out = Vec::with_capacity(usize::from(field.width));
+            for elem in elems {
+                out.extend(encode_one(field.kind, w, elem)?);
+            }
+            Ok(out)
+        }
+        _ => Err(CodecError::Kind),
+    }
+}
+
+// One element: `bytes` is exactly `w` bytes.
+fn decode_one(kind: Kind, w: u16, bytes: &[u8]) -> Result<Value, CodecError> {
+    let mut le = [0u8; 8];
+    match le.get_mut(..bytes.len()) {
+        Some(low) => low.copy_from_slice(bytes),
+        None => return Err(CodecError::Width(w)),
+    }
+    let raw = u64::from_le_bytes(le);
+    Ok(match (kind, w) {
+        (Kind::Uint | Kind::Flags, 1 | 2 | 4 | 8) => Value::Uint(raw),
+        (Kind::Int, 1) => Value::Int(raw as u8 as i8 as i64),
+        (Kind::Int, 2) => Value::Int(raw as u16 as i16 as i64),
+        (Kind::Int, 4) => Value::Int(raw as u32 as i32 as i64),
+        (Kind::Int, 8) => Value::Int(raw as i64),
+        (Kind::Float, 4) => Value::Float(f32::from_bits(raw as u32).into()),
+        (Kind::Float, 8) => Value::Float(f64::from_bits(raw)),
+        (Kind::Bool, 1) => Value::Bool(raw != 0),
+        (Kind::Enum, 1) => Value::Enum(raw as u8),
+        _ => return Err(CodecError::Width(w)),
+    })
+}
+
+fn encode_one(kind: Kind, w: u16, value: &Value) -> Result<Vec<u8>, CodecError> {
+    let n = usize::from(w);
+    let low = |le: [u8; 8]| Ok(le[..n].to_vec());
+    match (kind, value, w) {
+        (Kind::Uint | Kind::Flags, Value::Uint(v), 1 | 2 | 4 | 8) => {
+            if w < 8 && *v >> (8 * w) != 0 {
+                return Err(CodecError::Overflow);
+            }
+            low(v.to_le_bytes())
+        }
+        (Kind::Int, Value::Int(v), 1 | 2 | 4 | 8) => {
+            let spare = 64 - 8 * u32::from(w);
+            if (*v << spare) >> spare != *v {
+                return Err(CodecError::Overflow);
+            }
+            low(v.to_le_bytes())
+        }
+        (Kind::Float, Value::Float(v), 4) => {
+            let narrow = *v as f32;
+            if v.is_finite() && !narrow.is_finite() {
+                return Err(CodecError::Overflow);
+            }
+            Ok(narrow.to_le_bytes().to_vec())
+        }
+        (Kind::Float, Value::Float(v), 8) => Ok(v.to_le_bytes().to_vec()),
+        (Kind::Bool, Value::Bool(on), 1) => Ok(std::vec![u8::from(*on)]),
+        (Kind::Enum, Value::Enum(v), 1) => Ok(std::vec![*v]),
+        (
+            Kind::Uint | Kind::Flags | Kind::Int | Kind::Float | Kind::Bool | Kind::Enum,
+            Value::Array(_),
+            _,
+        ) => Err(CodecError::Kind),
+        (Kind::Uint | Kind::Flags, Value::Uint(_), _)
+        | (Kind::Int, Value::Int(_), _)
+        | (Kind::Float, Value::Float(_), _)
+        | (Kind::Bool, Value::Bool(_), _)
+        | (Kind::Enum, Value::Enum(_), _) => Err(CodecError::Width(w)),
+        _ => Err(CodecError::Kind),
+    }
 }
 
 #[cfg(test)]

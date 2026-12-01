@@ -661,12 +661,15 @@
 //!
 //! # Descriptors for a host tool
 //!
-//! `Regs::FIELDS` is a `const` array of [`FieldDesc`], one per field that is
+//! `Regs::FIELDS` is a `const` list of [`FieldDesc`], one per field that is
 //! not skipped, in address order. It has each field's name, table address,
 //! width, whether the host can write it, its [`FieldKind`] (with the variant
 //! names of an enum or the flag names of a `Flags` type) and the `min` and
-//! `max` from its compare rules. A host
-//! tool can walk it to print a register list or generate a client.
+//! `max` from its compare rules. An array field has the kind of one element
+//! and the number of elements in `count`. A host tool can walk the list to
+//! print a register list or generate a client. The same list is
+//! [`RegisterMap::FIELDS`] on the cell type, for code that is generic over
+//! tables.
 //!
 //! A `const` is only placed in the binary where code uses it. If the firmware
 //! never reads `FIELDS`, the descriptors take no flash.
@@ -708,7 +711,7 @@
 //! use control_table::host::{self, Descriptor};
 //!
 //! # pub fn main() -> Result<(), Box<dyn std::error::Error>> {
-//! let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>()))?;
+//! let json = host::to_json(&Descriptor::of::<RegsCell>())?;
 //! std::fs::write("regs.json", json)?;
 //! # Ok(())
 //! # }
@@ -720,9 +723,9 @@
 //! ```
 //!
 //! They can go in an example, a small `bin` target or a test. The crate has
-//! no command line tool for this, because `FIELDS` is a constant of the table
-//! type and the program that reads it has to be built together with the
-//! table. The `export` example in the repository is a full program.
+//! no command line tool for this, because the field list is a constant of
+//! the table type and the program that reads it has to be built together
+//! with the table. The `export` example in the repository is a full program.
 //!
 //! When the JSON file is checked in, a test can make sure it stays in step with
 //! the table. `host::check_file` compares the file with a fresh export and
@@ -757,7 +760,7 @@
 //!
 //! #[test]
 //! fn regs_json_is_fresh() {
-//!     let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>())).unwrap();
+//!     let json = host::to_json(&Descriptor::of::<RegsCell>()).unwrap();
 //!     host::check_file("regs.json", &json).unwrap();
 //! }
 //! # }
@@ -776,7 +779,8 @@
 //! finds a field by name. Then `host::decode` turns the bytes read from the
 //! device into a `host::Value`, and `host::encode` turns a value into the
 //! bytes to write. Both follow the field's kind. A `Flags` field is read and
-//! written as an unsigned integer, and the descriptor has the flag names.
+//! written as an unsigned integer, and the descriptor has the flag names. An
+//! array field is a `host::Value::Array` with one value per element.
 //!
 //! # Design choices
 //!
