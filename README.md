@@ -64,7 +64,7 @@ fn main() {
     let a = addr::config::limits::MAX_RATIO;
 
     regs.write(a, &[80]).unwrap();
-    assert_eq!(regs.read(a, 1).unwrap(), &[80]);
+    assert_eq!(regs.get(field::config::limits::MAX_RATIO), 80);
     let too_big = regs.write(a, &[200]);
     assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
     let read_only = regs.write(addr::config::limits::MODEL, &[1, 0]);
@@ -74,9 +74,11 @@ fn main() {
     let mut staged = StagedWrites::new();
     regs.stage(a, &[60], &mut staged).unwrap();
     regs.stage(addr::config::limits::MODE, &[Mode::Run as u8], &mut staged).unwrap();
-    assert_eq!(regs.read(a, 1).unwrap(), &[80]);
+    assert_eq!(regs.get(field::config::limits::MAX_RATIO), 80);
     regs.commit_staged(&mut staged);
-    assert_eq!(regs.read(a, 2).unwrap(), &[60, 1]);
+    let mut bytes = [0u8; 2];
+    regs.read(a, &mut bytes).unwrap();
+    assert_eq!(bytes, [60, 1]);
 }
 ```
 

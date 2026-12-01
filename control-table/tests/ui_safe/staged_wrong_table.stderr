@@ -1,0 +1,17 @@
+error[E0308]: mismatched types
+  --> tests/ui_safe/staged_wrong_table.rs:13:24
+   |
+13 |     REGS.commit_staged(&mut staged);
+   |          ------------- ^^^^^^^^^^^ expected `&mut StagedWrites<RegsCell>`, found `&mut StagedWrites<OtherCell>`
+   |          |
+   |          arguments to this method are incorrect
+   |
+   = note: expected mutable reference `&mut StagedWrites<RegsCell>`
+              found mutable reference `&mut StagedWrites<OtherCell>`
+note: method defined here
+  --> src/map.rs
+   |
+   | pub trait RegisterFile: RegisterMap {
+...
+   |     fn commit_staged(&self, staged: &mut StagedWrites<Self>) {
+   |        ^^^^^^^^^^^^^

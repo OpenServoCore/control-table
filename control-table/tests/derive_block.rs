@@ -100,7 +100,7 @@ fn ct_fields_int_kind_and_ro_flag() {
 // shape the derive emits) so `read_fixed` stays in bounds.
 #[repr(C)]
 #[derive(Block)]
-struct Checks {
+pub struct Checks {
     #[ct_field(le = 100u8)]
     ratio: u8,
     #[ct_field(ge = -5i8, le = 5i8, abs)]
@@ -179,7 +179,7 @@ mod off_pair {
     // other and inside 100..=200, or both 0.
     #[repr(C)]
     #[derive(Block)]
-    struct Span {
+    pub struct Span {
         #[ct_field(within = (100i16, 200i16), lt = &ot::addr::span::HI, off_pair)]
         lo: i16,
         #[ct_field(within = (100i16, 200i16), gt = &ot::addr::span::LO, off_pair)]

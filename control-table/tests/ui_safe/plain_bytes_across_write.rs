@@ -1,0 +1,15 @@
+// Hole: the same borrow on the plain table (tier 1).
+// Refused by: `as_bytes` borrows the table shared, `share` borrows it exclusive (E0502).
+#![allow(unused)]
+use control_table::RegisterFile;
+
+include!("support/table.rs");
+
+fn main() {
+    let mut t = Regs::new();
+    let live = t.as_bytes();
+    t.share()
+        .write(addr::config::limits::MAX_RATIO, &[1])
+        .unwrap();
+    assert_eq!(live[2], 0);
+}

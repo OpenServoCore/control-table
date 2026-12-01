@@ -3,7 +3,7 @@
 //
 // cargo run --example hooks
 
-use control_table::{Block, Enum, RegionStorage, RegisterFile, Table};
+use control_table::{Block, Enum, RegisterFile, Table};
 
 #[repr(u8)]
 #[derive(Copy, Clone, Debug, Enum)]
@@ -69,7 +69,7 @@ fn host_write(addr: u16, bytes: &[u8]) {
     match REGS.write(addr, bytes) {
         Ok(()) => {
             let mut fw = Firmware;
-            REGS.with(|t| t.dispatch_events(addr, bytes.len() as u16, &mut fw));
+            REGS.dispatch_events(addr, bytes.len() as u16, &mut fw);
         }
         Err(e) => println!("  refused: {e:?}"),
     }

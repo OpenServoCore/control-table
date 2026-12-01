@@ -139,7 +139,32 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
+    let field_mods: Vec<TokenStream2> = block_idents
+        .iter()
+        .zip(&block_ty_idents)
+        .map(|(name, block_ty_ident)| {
+            let block_doc = format!("Field tokens of the fields of `{struct_ty}::{name}`.");
+            let meta_macro = Ident::new(
+                &crate::common::flat_meta_macro_name(block_ty_ident),
+                block_ty_ident.span(),
+            );
+            quote! {
+                #[doc = #block_doc]
+                #[allow(dead_code)]
+                pub mod #name {
+                    use super::super::{#struct_ty, #block_ty_ident};
+                    #meta_macro!(@field_consts
+                        base = (#struct_ty::BASE
+                            + ::core::mem::offset_of!(#struct_ty, #name) as u16),
+                        block_ty = #block_ty_ident,
+                        section_ty = #struct_ty);
+                }
+            }
+        })
+        .collect();
+
     let addr_mod_doc = format!("Table addresses of the fields in `{struct_ty}`.");
+    let field_mod_doc = format!("Field tokens of the fields in `{struct_ty}`.");
     let dispatch_calls: Vec<TokenStream2> = block_idents
         .iter()
         .zip(&base_exprs)
@@ -150,11 +175,44 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
+    let shared_calls: Vec<TokenStream2> = block_idents
+        .iter()
+        .zip(&block_tys)
+        .zip(&base_exprs)
+        .map(|((name, ty), base_expr)| {
+            quote! {
+                // SAFETY: `p` points to this section in a cell, so the field
+                // pointer points to the block inside it.
+                unsafe {
+                    <#ty>::ct_dispatch_shared(&raw mut (*p).#name, abs_addr, len, #base_expr, hooks);
+                }
+            }
+        })
+        .collect();
+
+    let n_units = quote!(0 #(+ <#block_tys>::CT_UNITS.len())*);
+    let units_copy: Vec<TokenStream2> = block_tys
+        .iter()
+        .zip(&base_exprs)
+        .map(|(ty, base_expr)| {
+            crate::common::fill_loop(
+                quote!(<#ty>::CT_UNITS),
+                quote!(let base = #base_expr;),
+                quote!(out[__n] = (src[i].0 + base, src[i].1, src[i].2);),
+            )
+        })
+        .collect();
+
     let where_clause = crate::common::hooks_where_clause(&hooks_bound);
     let dispatch_args = if dispatch_calls.is_empty() {
         quote!(_abs_addr: u16, _len: u16, _hooks: &mut H)
     } else {
         quote!(abs_addr: u16, len: u16, hooks: &mut H)
+    };
+    let shared_args = if dispatch_calls.is_empty() {
+        quote!(_p: *mut Self, #dispatch_args)
+    } else {
+        quote!(p: *mut Self, #dispatch_args)
     };
 
     Ok(quote! {
@@ -197,6 +255,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 out
             };
 
+            #[doc(hidden)]
+            pub const CT_UNITS_ABS: [(u16, u16, u16); #n_units] = {
+                let mut out = [(0u16, 0u16, 0u16); #n_units];
+                let mut __n = 0;
+                #(#units_copy)*
+                out
+            };
+
         }
 
         #[allow(clippy::new_without_default)]
@@ -216,11 +282,29 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             ) #where_clause {
                 #(#dispatch_calls)*
             }
+
+            /// `dispatch_events` through a pointer into a shared cell, with
+            /// no reference to the section.
+            ///
+            /// # Safety
+            ///
+            /// `p` points to this section inside a table cell.
+            #[doc(hidden)]
+            pub unsafe fn ct_dispatch_shared<H>(
+                #shared_args,
+            ) #where_clause {
+                #(#shared_calls)*
+            }
         }
 
         #[doc = #addr_mod_doc]
         pub mod addr {
             #(#addr_mods)*
+        }
+
+        #[doc = #field_mod_doc]
+        pub mod field {
+            #(#field_mods)*
         }
 
         const _: () = {

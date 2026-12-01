@@ -1,0 +1,11 @@
+error[E0200]: the trait `HasAllowed` requires an `unsafe impl` declaration
+  --> tests/ui_safe/has_allowed_safe_impl.rs:13:1
+   |
+13 | impl HasAllowed for Two {
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the trait `HasAllowed` enforces invariants that the compiler can't check. Review the trait documentation and make sure this implementation upholds those invariants before adding the `unsafe` keyword
+help: add `unsafe` to this trait implementation
+   |
+13 | unsafe impl HasAllowed for Two {
+   | ++++++

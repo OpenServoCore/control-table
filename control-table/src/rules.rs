@@ -179,7 +179,8 @@ mod tests {
     use super::*;
 
     fn view_over(storage: &[u8]) -> View<'_> {
-        View::new(storage.as_ptr(), storage.len(), 0, &[])
+        // SAFETY: `storage` outlives the view and nothing stores to it.
+        unsafe { View::new(storage.as_ptr(), storage.len(), 0, &[]) }
     }
 
     fn cmp(v: &View, width: u8, signed: bool, abs: bool, op: u8, imm: i32) -> Result<(), Error> {
@@ -271,7 +272,8 @@ mod tests {
     fn overlay_is_visible_to_rules() {
         let s = [0u8, 0];
         let pending = [0xFFu8, 0x7F]; // i16::MAX about to be committed
-        let v = View::new(s.as_ptr(), s.len(), 0, &pending);
+        // SAFETY: as `view_over`.
+        let v = unsafe { View::new(s.as_ptr(), s.len(), 0, &pending) };
         assert!(cmp(&v, 2, true, false, OP_GE, 1000).is_ok());
     }
 

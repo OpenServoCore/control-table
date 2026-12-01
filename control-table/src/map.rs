@@ -2,6 +2,8 @@ use crate::Error;
 use crate::rules;
 use crate::stage::StagedWrites;
 
+use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
+
 // Hand-implemented in this crate's tests; the Table derive implements it for
 // the generated cell.
 /// The layout of a register map. That is its size, which bytes the host may
@@ -10,16 +12,17 @@ use crate::stage::StagedWrites;
 /// The [`Table`](crate::Table) derive implements this for the generated
 /// `<Table>Cell`, and every `RegisterMap` gets the byte methods of
 /// [`RegisterFile`]. Use it to read the layout, for example
-/// `<RegsCell as RegisterMap>::SIZE`. You do not implement it yourself.
+/// `<RegsCell as RegisterMap>::SIZE`.
 ///
 /// # Safety
 ///
-/// This is a safe trait, but [`RegisterFile`] trusts it. An implementation
-/// must return from [`base`](Self::base) a non-null pointer to `SIZE` bytes
-/// that stay valid for as long as `&self`, and its constants must describe
-/// those bytes. Callers of the byte methods keep the rules in
-/// [Concurrency and safety](crate#concurrency-and-safety).
-pub trait RegisterMap {
+/// Only the Table derive implements it. [`RegisterFile`] trusts every item:
+/// [`base`](Self::base) returns a non-null pointer to `SIZE` bytes that stay
+/// valid for as long as `&self` and that can be written through `&self`, the
+/// constants describe those bytes, every `bool` and enum byte the host may
+/// write has its rule, and the hidden unit map names the width every typed
+/// access of each byte uses, each unit aligned for its width at `base`.
+pub unsafe trait RegisterMap {
     /// Size of the register map in bytes.
     const SIZE: usize;
     /// Which bytes the host may write, one bit per byte. Bit `i % 32` of word
@@ -41,12 +44,19 @@ pub trait RegisterMap {
     // As `CMP_FROM`, into `ALLOWED_RULES` (`allowed_from`).
     #[doc(hidden)]
     const ALLOWED_FROM: &'static [u8] = &[];
+    // One bit per byte, laid out like `WRITABLE`, set where a unit starts: a
+    // field of up to 4 bytes is one unit, an array one unit per element, a
+    // wider field one per 4 bytes. Units are 1, 2 or 4 bytes, naturally
+    // aligned, and never cross a 4-aligned address; the bits of the bytes
+    // past `SIZE` up to the next multiple of 4 are set. A missing word reads
+    // as all set (one unit per byte).
+    #[doc(hidden)]
+    const UNIT_START: &'static [u32] = &[];
     /// Pointer to byte 0 of the register map.
     ///
-    /// Prefer [`RegisterFile::read`] and the typed access of
-    /// [`RegionStorage`](crate::RegionStorage). Dereferencing this pointer is
-    /// `unsafe`, and the rules in
-    /// [Concurrency and safety](crate#concurrency-and-safety) apply.
+    /// Reading or writing through it is `unsafe`: make a reference only while
+    /// no other context can touch the table, and access a field another
+    /// context stores with one load or store of the field's width.
     fn base(&self) -> *mut u8;
 }
 
@@ -157,9 +167,7 @@ pub fn for_each_rule<M: RegisterMap + ?Sized>(
 // wraps at the ring seam (`o2` empty otherwise). What the rule bodies in
 // `rules` read through; public for the derive's generated code and for tests.
 //
-// `new` / `new_split` are safe but `read_fixed` dereferences `base`: the
-// caller must pass a pointer to `size` valid bytes that outlive the view and
-// keep the crate's single-writer contract for those shared reads.
+// `read_fixed` dereferences `base`, so `new` / `new_split` are `unsafe`.
 #[doc(hidden)]
 pub struct View<'a> {
     base: *const u8,
@@ -170,15 +178,30 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    // A view over `[base, base+size)` with one pending overlay of `overlay`
-    // bytes starting at `overlay_addr`. Contract: see the struct comment.
-    pub fn new(base: *const u8, size: usize, overlay_addr: u16, overlay: &'a [u8]) -> View<'a> {
-        View::new_split(base, size, overlay_addr, overlay, &[])
+    /// A view over `[base, base+size)` with one pending overlay of `overlay`
+    /// bytes starting at `overlay_addr`.
+    ///
+    /// # Safety
+    ///
+    /// `base` points to `size` bytes that stay readable for as long as the
+    /// view, and no store to them races its reads.
+    pub unsafe fn new(
+        base: *const u8,
+        size: usize,
+        overlay_addr: u16,
+        overlay: &'a [u8],
+    ) -> View<'a> {
+        // SAFETY: forwarded.
+        unsafe { View::new_split(base, size, overlay_addr, overlay, &[]) }
     }
 
-    // As `new` but with the overlay split across the ring seam: `o1` starts at
-    // `overlay_addr`, `o2` continues at `overlay_addr + o1.len()`.
-    pub fn new_split(
+    /// As `new` but with the overlay split across the ring seam: `o1` starts
+    /// at `overlay_addr`, `o2` continues at `overlay_addr + o1.len()`.
+    ///
+    /// # Safety
+    ///
+    /// As [`View::new`].
+    pub unsafe fn new_split(
         base: *const u8,
         size: usize,
         overlay_addr: u16,
@@ -223,9 +246,8 @@ impl<'a> View<'a> {
         let split = o_lo + self.o1.len();
         let o_hi = split + self.o2.len();
         if hi <= o_lo || lo >= o_hi {
-            // SAFETY: `hi <= size` bytes of live storage; the caller upholds
-            // RegisterMap's single-writer contract, so this shared read does
-            // not race a commit.
+            // SAFETY: `hi <= size` bytes of live storage, readable per the
+            // contract of `new`.
             return Ok(unsafe { load_le4(self.base.add(lo), len) });
         }
         if lo >= o_lo && hi <= split {
@@ -251,9 +273,8 @@ impl<'a> View<'a> {
             } else if a >= split && a < o_hi {
                 self.o2.get(a - split).copied().unwrap_or(0)
             } else {
-                // SAFETY: `a < hi <= size` bytes of live storage; the caller
-                // upholds RegisterMap's single-writer contract, so this shared
-                // read does not race a commit.
+                // SAFETY: `a < hi <= size` bytes of live storage, readable
+                // per the contract of `new`.
                 unsafe { *self.base.add(a) }
             };
         }
@@ -326,7 +347,10 @@ fn validate<M: RegisterMap + ?Sized>(m: &M, addr: u16, o1: &[u8], o2: &[u8]) -> 
         }
     }
 
-    let view = View::new_split(m.base() as *const u8, M::SIZE, addr, o1, o2);
+    // SAFETY: `RegisterMap` promises `SIZE` readable bytes at `base` for
+    // `&m`. The rule reads of live bytes are plain loads: a typed store from
+    // another context racing one is not covered by this contract.
+    let view = unsafe { View::new_split(m.base() as *const u8, M::SIZE, addr, o1, o2) };
     for_each_rule::<M>(
         lo,
         hi,
@@ -447,51 +471,350 @@ fn copy_run(dst: usize, src: &[u8], store: &mut impl FnMut(usize, [u8; 4], usize
     }
 }
 
+/// The width of one unit of a field of type `T`: its alignment, capped at
+/// 4. A field of up to 4 bytes is one unit, an array one per element, a
+/// wider field one per 4 bytes. Used by the derives for `UNIT_START`.
+#[doc(hidden)]
+pub const fn unit_width<T>() -> usize {
+    let a = align_of::<T>();
+    if a < 4 { a } else { 4 }
+}
+
+/// Loads a field of any table type, one atomic load per unit.
+///
+/// # Safety
+///
+/// `p` points to a `T` inside a table, from the cell's `UnsafeCell`, and
+/// aligned for `T`. The bytes form a valid `T` whatever another context
+/// stores: true for every block field type, since the write checks keep
+/// `bool` and enum bytes valid.
+#[doc(hidden)]
+#[inline(always)]
+pub unsafe fn load_field<T>(p: *mut T) -> T {
+    if size_of::<T>() == 1 {
+        // `transmute_copy` keeps a `bool` or enum's value range visible to the
+        // optimizer; the byte copy below loses it, at two instructions per
+        // `bool` test.
+        // SAFETY: as below, one byte.
+        return unsafe {
+            core::mem::transmute_copy::<u8, T>(&AtomicU8::from_ptr(p.cast()).load(Relaxed))
+        };
+    }
+    let mut out = core::mem::MaybeUninit::<T>::uninit();
+    let src = p.cast::<u8>();
+    let dst = out.as_mut_ptr().cast::<u8>();
+    let w = unit_width::<T>();
+    let mut i = 0;
+    while i < size_of::<T>() {
+        // SAFETY: `i + w <= size_of::<T>()` (the size is a multiple of the
+        // alignment), both sides aligned for `w`.
+        unsafe {
+            let (s, d) = (src.add(i), dst.add(i));
+            match w {
+                4 => d
+                    .cast::<u32>()
+                    .write(AtomicU32::from_ptr(s.cast()).load(Relaxed)),
+                2 => d
+                    .cast::<u16>()
+                    .write(AtomicU16::from_ptr(s.cast()).load(Relaxed)),
+                _ => d.write(AtomicU8::from_ptr(s).load(Relaxed)),
+            }
+        }
+        i += w;
+    }
+    // SAFETY: every byte was written above, and the caller promises they
+    // form a valid `T`.
+    unsafe { out.assume_init() }
+}
+
+/// Stores a [`Scalar`](crate::Scalar) field with one atomic store.
+///
+/// # Safety
+///
+/// `p` points to a `T` inside a table, from the cell's `UnsafeCell`, and
+/// aligned for `T`.
+#[doc(hidden)]
+#[inline(always)]
+pub unsafe fn store_field<T: crate::Scalar>(p: *mut T, v: T) {
+    let v = core::mem::MaybeUninit::new(v);
+    let src = v.as_ptr().cast::<u8>();
+    let dst = p.cast::<u8>();
+    let w = unit_width::<T>();
+    let mut i = 0;
+    while i < size_of::<T>() {
+        // SAFETY: as `load_field`; a `Scalar` has no padding, so every source
+        // byte is initialized.
+        unsafe {
+            let (s, d) = (src.add(i), dst.add(i));
+            match w {
+                4 => AtomicU32::from_ptr(d.cast()).store(s.cast::<u32>().read(), Relaxed),
+                2 => AtomicU16::from_ptr(d.cast()).store(s.cast::<u16>().read(), Relaxed),
+                _ => AtomicU8::from_ptr(d).store(s.read(), Relaxed),
+            }
+        }
+        i += w;
+    }
+}
+
+/// The unit start bits of the aligned word at table address `word`.
+#[inline(always)]
+fn unit_nibble(units: &[u32], word: usize) -> u32 {
+    (units.get(word / 32).copied().unwrap_or(!0) >> (word % 32)) & 0xF
+}
+
+/// The unit holding byte `off` of an aligned word whose start bits are `nib`,
+/// as (first byte, width). Every answer is aligned for its width and holds
+/// byte `off`, whatever `nib` is.
+#[inline(always)]
+fn unit_of(nib: u32, off: usize) -> (usize, usize) {
+    if nib == 1 {
+        (0, 4)
+    } else if off < 2 {
+        if nib & 2 != 0 { (off, 1) } else { (0, 2) }
+    } else if nib & 8 != 0 {
+        (off, 1)
+    } else {
+        (2, 2)
+    }
+}
+
+/// Walks the units `[lo, lo + len)` touches, in address order:
+/// `f(unit start, width, unit bytes before the span, unit bytes covered)`.
+#[inline(always)]
+fn plan_run(units: &[u32], lo: usize, len: usize, mut f: impl FnMut(usize, usize, usize, usize)) {
+    let hi = lo + len;
+    let mut a = lo;
+    while a < hi {
+        let word = a & !3;
+        let (first, w) = unit_of(unit_nibble(units, word), a & 3);
+        let u = word + first;
+        let end = u + w;
+        f(u, w, a - u, end.min(hi) - a);
+        a = end;
+    }
+}
+
+/// # Safety
+/// `p` is aligned for `w` and valid for `w` bytes, from the cell.
+#[inline(always)]
+unsafe fn load_unit(p: *mut u8, w: usize) -> [u8; 4] {
+    // SAFETY: forwarded.
+    unsafe {
+        match w {
+            4 => AtomicU32::from_ptr(p.cast()).load(Relaxed).to_ne_bytes(),
+            2 => {
+                let h = AtomicU16::from_ptr(p.cast()).load(Relaxed).to_ne_bytes();
+                [h[0], h[1], 0, 0]
+            }
+            _ => [AtomicU8::from_ptr(p).load(Relaxed), 0, 0, 0],
+        }
+    }
+}
+
+/// # Safety
+/// As [`load_unit`].
+#[inline(always)]
+unsafe fn store_unit(p: *mut u8, w: usize, v: [u8; 4]) {
+    // SAFETY: forwarded.
+    unsafe {
+        match w {
+            4 => AtomicU32::from_ptr(p.cast()).store(u32::from_ne_bytes(v), Relaxed),
+            2 => AtomicU16::from_ptr(p.cast()).store(u16::from_ne_bytes([v[0], v[1]]), Relaxed),
+            _ => AtomicU8::from_ptr(p).store(v[0], Relaxed),
+        }
+    }
+}
+
+/// A unit the span covers in part: load it, lay the `n` covered bytes over it
+/// from byte `skip`, store it whole. Returns the rest of `src`.
+///
+/// # Safety
+/// As [`load_unit`].
+#[cold]
+#[inline(never)]
+unsafe fn merge_unit(p: *mut u8, w: usize, skip: usize, n: usize, src: &[u8]) -> &[u8] {
+    // SAFETY: forwarded.
+    let mut v = unsafe { load_unit(p, w) };
+    let mut rest = src;
+    // A fixed trip count unrolls; a copy loop of unknown count compiles to a
+    // `memcpy` call.
+    for k in 0..4 {
+        if k < n
+            && let (Some(d), [b, r @ ..]) = (v.get_mut(skip + k), rest)
+        {
+            *d = *b;
+            rest = r;
+        }
+    }
+    // SAFETY: forwarded.
+    unsafe { store_unit(p, w, v) };
+    rest
+}
+
+/// Stores `src` at table address `lo`, one atomic store per unit of the
+/// field it lands in.
+///
+/// # Safety
+/// `lo + src.len() <= SIZE` of the map `base` and `units` come from.
+#[inline(never)]
+#[cfg_attr(feature = "fn-align", rustc_align(4))]
+unsafe fn store_run(base: *mut u8, units: &[u32], lo: usize, src: &[u8]) {
+    let mut rest = src;
+    plan_run(units, lo, src.len(), |u, w, skip, n| {
+        // SAFETY: the unit holds a byte of the span, inside the map, and is
+        // aligned for its width (`RegisterMap::UNIT_START`).
+        let p = unsafe { base.add(u) };
+        // SAFETY: as above.
+        unsafe {
+            match (n == w, w, rest) {
+                (true, 4, [a, b, c, d, r @ ..]) => {
+                    store_unit(p, 4, [*a, *b, *c, *d]);
+                    rest = r;
+                }
+                (true, 2, [a, b, r @ ..]) => {
+                    store_unit(p, 2, [*a, *b, 0, 0]);
+                    rest = r;
+                }
+                (true, 1, [a, r @ ..]) => {
+                    store_unit(p, 1, [*a, 0, 0, 0]);
+                    rest = r;
+                }
+                _ => rest = merge_unit(p, w, skip, n, rest),
+            }
+        }
+    });
+}
+
+/// [`store_run`] for `head` then `tail`. The aligned word holding the seam
+/// is gathered on the stack, so a unit across the seam lands in one store.
+/// Units never cross a 4-aligned address, so the three runs split no unit.
+///
+/// # Safety
+/// `lo + head.len() + tail.len() <= SIZE`, as [`store_run`].
+unsafe fn store_fields(base: *mut u8, units: &[u32], lo: usize, head: &[u8], tail: &[u8]) {
+    // SAFETY (all three runs): `pre`, the gathered bytes and `post` tile the
+    // span in order.
+    if tail.is_empty() {
+        return unsafe { store_run(base, units, lo, head) };
+    }
+    let mut word = [0u8; 4];
+    let (pre, n, post) = seam_split(lo, head, tail, &mut word);
+    unsafe {
+        store_run(base, units, lo, pre);
+        store_run(base, units, lo + pre.len(), word.get(..n).unwrap_or(&[]));
+        store_run(base, units, lo + pre.len() + n, post);
+    }
+}
+
+/// Copies the table bytes at `lo` into `dst`, one atomic load per unit.
+///
+/// # Safety
+/// `lo + dst.len() <= SIZE` of the map `base` and `units` come from.
+#[inline(never)]
+#[cfg_attr(feature = "fn-align", rustc_align(4))]
+unsafe fn read_fields(base: *mut u8, units: &[u32], lo: usize, dst: &mut [u8]) {
+    let len = dst.len();
+    let mut rest = dst;
+    plan_run(units, lo, len, |u, w, skip, n| {
+        // SAFETY: as in `store_run`.
+        let v = unsafe { load_unit(base.add(u), w) };
+        match (n == w, w, core::mem::take(&mut rest)) {
+            (true, 4, [a, b, c, d, r @ ..]) => {
+                [*a, *b, *c, *d] = v;
+                rest = r;
+            }
+            (true, 2, [a, b, r @ ..]) => {
+                [*a, *b] = [v[0], v[1]];
+                rest = r;
+            }
+            (true, 1, [a, r @ ..]) => {
+                *a = v[0];
+                rest = r;
+            }
+            (_, _, r) => rest = copy_part(v, skip, n, r),
+        }
+    });
+}
+
+/// The `n` bytes of a loaded unit from byte `skip` into `dst`; returns the
+/// rest of `dst`.
+#[cold]
+#[inline(never)]
+fn copy_part(v: [u8; 4], skip: usize, n: usize, dst: &mut [u8]) -> &mut [u8] {
+    // `skip <= 3`: the shift stays under 32.
+    let b = (u32::from_le_bytes(v) >> (8 * skip)).to_le_bytes();
+    let (now, rest) = match dst.split_at_mut_checked(n.min(dst.len())) {
+        Some(parts) => parts,
+        None => (&mut [][..], &mut [][..]),
+    };
+    match now {
+        [x] => *x = b[0],
+        [x, y] => [*x, *y] = [b[0], b[1]],
+        [x, y, z] => [*x, *y, *z] = [b[0], b[1], b[2]],
+        [x, y, z, t, ..] => [*x, *y, *z, *t] = b,
+        [] => {}
+    }
+    rest
+}
+
 /// Read and write a register map by address and length, the way a host does.
 ///
 /// Every [`RegisterMap`] implements this, so the generated `<Table>Cell` has
 /// these methods. Bring the trait into scope with
 /// `use control_table::RegisterFile;`.
 ///
-/// The writing methods check the bytes before they store anything. See
+/// No method takes a lock. `read`, `write`, `write_split` and
+/// `commit_staged` load and store each field of up to 4 bytes whole, with
+/// one atomic access of the field's own width, so a reader that interrupts
+/// a write sees each such field all old or all new. The writing methods
+/// check the bytes before they store anything. See
 /// [Reading and writing bytes](crate#reading-and-writing-bytes) for the
-/// checks and their order, and
-/// [Concurrency and safety](crate#concurrency-and-safety) for the rules every
-/// caller keeps.
+/// checks and their order.
 pub trait RegisterFile: RegisterMap {
-    /// Returns the `len` bytes of the register map at `addr`.
+    /// Copies the `dst.len()` bytes of the register map at `addr` into
+    /// `dst`.
     ///
-    /// Any byte can be read, read-only and skipped ones included. A `len` of
-    /// 0 returns an empty slice.
+    /// Any byte can be read, read-only and skipped ones included. An empty
+    /// `dst` reads nothing.
     ///
-    /// The slice borrows the live table. Do not keep it while a write can
-    /// happen (see [Concurrency and safety](crate#concurrency-and-safety)).
+    /// # Errors
+    ///
+    /// [`Error::OutOfRange`] when `addr + dst.len()` is past the end of the
+    /// map. `dst` is left untouched then.
+    fn read(&self, addr: u16, dst: &mut [u8]) -> Result<(), Error> {
+        match (addr as usize).checked_add(dst.len()) {
+            Some(hi) if hi <= Self::SIZE => {}
+            _ => return Err(Error::OutOfRange),
+        }
+        // SAFETY: the span is inside the map.
+        unsafe { read_fields(self.base(), Self::UNIT_START, addr as usize, dst) };
+        Ok(())
+    }
+
+    /// Returns a raw pointer to the `len` bytes at `addr`, for DMA or a copy
+    /// you plan yourself.
+    ///
+    /// Reading through it is `unsafe`. Read a field another context can
+    /// store with one load of the field's width or with DMA, and never turn
+    /// the span into a slice while a store can happen.
     ///
     /// # Errors
     ///
     /// [`Error::OutOfRange`] when `addr + len` is past the end of the map.
-    fn read(&self, addr: u16, len: u16) -> Result<&[u8], Error> {
-        let hi = addr as u32 + len as u32;
-        if hi > Self::SIZE as u32 {
+    fn span(&self, addr: u16, len: u16) -> Result<*const [u8], Error> {
+        if addr as usize + len as usize > Self::SIZE {
             return Err(Error::OutOfRange);
         }
-        if len == 0 {
-            return Ok(&[]);
-        }
-        // SAFETY: `[addr, addr+len)` lies in `SIZE` bytes; the caller upholds
-        // RegisterMap's single-writer contract, so this borrow does not race a
-        // commit for its lifetime.
-        let slice =
-            unsafe { core::slice::from_raw_parts(self.base().add(addr as usize), len as usize) };
-        Ok(slice)
+        let p = self.base().wrapping_add(addr as usize);
+        Ok(core::ptr::slice_from_raw_parts(p, len as usize))
     }
 
     /// Checks `src`, then stores it at `addr`.
     ///
     /// On an error nothing is stored. An empty `src` stores nothing and
-    /// returns `Ok`, whatever the address. Each naturally aligned field of up
-    /// to 4 bytes is stored with one store, so a reader that interrupts the
-    /// write sees it all old or all new.
+    /// returns `Ok`, whatever the address. A span that covers part of a 2 or
+    /// 4 byte field loads the field, lays the new bytes over it and stores
+    /// it whole.
     ///
     /// # Errors
     ///
@@ -511,7 +834,8 @@ pub trait RegisterFile: RegisterMap {
     /// `tail` otherwise.
     fn write_split(&self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
         self.check_split(addr, head, tail)?;
-        self.store_split(addr, head, tail);
+        // SAFETY: `check_split` put the span inside the map.
+        unsafe { store_fields(self.base(), Self::UNIT_START, addr as usize, head, tail) };
         Ok(())
     }
 
@@ -529,24 +853,28 @@ pub trait RegisterFile: RegisterMap {
         validate(self, addr, head, tail)
     }
 
-    /// Stores `head` then `tail` at `addr` without any check.
+    /// Stores `head` then `tail` at `addr` without any check, one store per
+    /// naturally aligned unit of 1, 2 or 4 bytes.
     ///
-    /// This is the store half of [`write_split`](RegisterFile::write_split).
-    /// A span that goes past the end of the map is dropped and nothing is
-    /// stored.
+    /// This is the store half of [`write_split`](RegisterFile::write_split),
+    /// with the units picked from the address instead of the fields. A span
+    /// that goes past the end of the map is dropped and nothing is stored.
     ///
-    /// Pass it only bytes that just passed
-    /// [`check_split`](RegisterFile::check_split) at the same address. It
-    /// skips the access check and the rules, so it can put a byte in a `bool`
-    /// or enum field that is not one of the field's values. Reading that
-    /// field through [`RegionStorage::with`](crate::RegionStorage::with) is
-    /// then undefined behavior, even though this method is safe.
-    fn store_split(&self, addr: u16, head: &[u8], tail: &[u8]) {
+    /// # Safety
+    ///
+    /// - Pass only bytes that passed
+    ///   [`check_split`](RegisterFile::check_split) at this address on this
+    ///   table type and have not changed since. Other bytes can put a value
+    ///   in a `bool` or enum field that is not one of its values.
+    /// - Call it only where no typed access of another width can overlap
+    ///   one of its stores, which holds on a single core: a 4-byte unit can
+    ///   cover two 2-byte fields, and a 1-byte unit part of a wider field.
+    unsafe fn store_split(&self, addr: u16, head: &[u8], tail: &[u8]) {
         if addr as usize + head.len() + tail.len() > Self::SIZE {
             return;
         }
-        // SAFETY: span bounds-checked above; the caller upholds RegisterMap's
-        // single-writer contract.
+        // SAFETY: span bounds-checked above; the caller keeps the contract
+        // above.
         unsafe { store_units(self.base().add(addr as usize), head, tail) }
     }
 
@@ -563,8 +891,9 @@ pub trait RegisterFile: RegisterMap {
     /// The errors of [`write`](RegisterFile::write), and
     /// [`Error::StagingFull`] when `staged` has no room. On an error nothing
     /// is staged.
-    fn stage(&self, addr: u16, src: &[u8], staged: &mut StagedWrites) -> Result<(), Error> {
-        self.stage_split(addr, src, &[], staged)
+    fn stage(&self, addr: u16, src: &[u8], staged: &mut StagedWrites<Self>) -> Result<(), Error> {
+        validate(self, addr, src, &[])?;
+        staged.push(addr, src)
     }
 
     /// Like [`stage`](RegisterFile::stage), with the source in two pieces.
@@ -575,7 +904,7 @@ pub trait RegisterFile: RegisterMap {
         addr: u16,
         head: &[u8],
         tail: &[u8],
-        staged: &mut StagedWrites,
+        staged: &mut StagedWrites<Self>,
     ) -> Result<(), Error> {
         validate(self, addr, head, tail)?;
         staged.push_split(addr, head, tail)
@@ -584,13 +913,14 @@ pub trait RegisterFile: RegisterMap {
     /// Stores every staged write, oldest first, then empties `staged`.
     ///
     /// Where two staged writes cover the same byte, the later one wins. The
-    /// bytes are not checked again, so commit only writes staged with
-    /// [`stage`](RegisterFile::stage) on this same table. Bytes added with
-    /// [`StagedWrites::push`] were never checked (see
-    /// [Concurrency and safety](crate#concurrency-and-safety)).
-    fn commit_staged(&self, staged: &mut StagedWrites) {
+    /// bytes are not checked again. Each write is stored like
+    /// [`write`](RegisterFile::write) stores, one unit per field.
+    fn commit_staged(&self, staged: &mut StagedWrites<Self>) {
         for (addr, data) in staged.iter_all() {
-            self.store_split(addr, data, &[]);
+            if addr as usize + data.len() <= Self::SIZE {
+                // SAFETY: the span is inside the map.
+                unsafe { store_fields(self.base(), Self::UNIT_START, addr as usize, data, &[]) };
+            }
         }
         staged.clear();
     }

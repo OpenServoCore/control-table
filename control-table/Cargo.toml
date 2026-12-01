@@ -24,8 +24,6 @@ defmt            = ["dep:defmt"]
 # Nightly: pin the hot read and write paths to 4-byte function alignment, for
 # targets where a function's fetch timing depends on where it starts.
 fn-align         = []
-# Nightly: implement the region storage traits for `core::cell::SyncUnsafeCell`.
-sync-unsafe-cell = []
 
 [package.metadata.docs.rs]
 # The nightly-only features stay off so the docs build does not depend on an

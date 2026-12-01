@@ -53,7 +53,9 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             ];
         }
 
-        impl ::control_table::HasAllowed for #enum_ty {
+        // SAFETY: `#[repr(u8)]` (checked above), and `ALLOWED` lists every
+        // variant's discriminant.
+        unsafe impl ::control_table::HasAllowed for #enum_ty {
             const ALLOWED: &'static [u8] = <Self>::ALLOWED;
             const VARIANTS: &'static [::control_table::descriptor::EnumVariant] = &[
                 #(::control_table::descriptor::EnumVariant {
@@ -62,6 +64,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 }),*
             ];
         }
+
+        // SAFETY: one byte, and the allowed rule keeps every byte a table
+        // field of this type holds a variant.
+        unsafe impl ::control_table::Scalar for #enum_ty {}
 
         #new_impl
     })

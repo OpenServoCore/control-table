@@ -166,7 +166,9 @@ fn fresh() -> TableCell {
 fn read_round_trips_written_bytes() {
     let t = fresh();
     t.write(addr::config::ident::ID, &[0x42]).unwrap();
-    assert_eq!(t.read(addr::config::ident::ID, 1).unwrap(), &[0x42]);
+    let mut got = [0u8; 1];
+    t.read(addr::config::ident::ID, &mut got).unwrap();
+    assert_eq!(got, [0x42]);
 }
 
 #[test]
@@ -204,7 +206,9 @@ fn cross_section_compare_reads_config_ceiling() {
         Error::ValidationError(ValidationKind::Compare)
     );
     t.write(addr::control::goal::TARGET, &[40]).unwrap();
-    assert_eq!(t.read(addr::control::goal::TARGET, 1).unwrap(), &[40]);
+    let mut got = [0u8; 1];
+    t.read(addr::control::goal::TARGET, &mut got).unwrap();
+    assert_eq!(got, [40]);
 }
 
 struct Rec {

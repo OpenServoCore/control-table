@@ -78,6 +78,30 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
+    let unit_fill: Vec<TokenStream2> = sec_tys
+        .iter()
+        .map(|ty| {
+            quote! {
+                {
+                    let units = <#ty>::CT_UNITS_ABS;
+                    let mut si = 0;
+                    while si < units.len() {
+                        let (off, len, unit) = units[si];
+                        let mut k = 1;
+                        while k < len as usize {
+                            if k % unit as usize != 0 {
+                                let b = off as usize + k;
+                                w[b / 32] &= !(1u32 << (b % 32));
+                            }
+                            k += 1;
+                        }
+                        si += 1;
+                    }
+                }
+            }
+        })
+        .collect();
+
     let section_metas: Vec<TokenStream2> = sec_tys
         .iter()
         .map(|ty| {
@@ -138,6 +162,23 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|name| quote!(pub use super::#name::addr as #name;))
         .collect();
 
+    let field_reexports: Vec<TokenStream2> = sec_idents
+        .iter()
+        .map(|name| quote!(pub use super::#name::field as #name;))
+        .collect();
+
+    let shared_dispatch_calls: Vec<TokenStream2> = sec_idents
+        .iter()
+        .zip(&sec_tys)
+        .map(|(name, ty)| {
+            quote! {
+                // SAFETY: the pointer comes from the cell and points to the
+                // section inside it.
+                unsafe { <#ty>::ct_dispatch_shared(&raw mut (*p).#name, abs_addr, len, hooks) };
+            }
+        })
+        .collect();
+
     let base_offset_asserts: Vec<TokenStream2> = sec_idents
         .iter()
         .zip(&sec_tys)
@@ -170,12 +211,20 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // would be UB).
     let cell_ty = format_ident!("{table_ty}Cell");
     let cell_doc = format!(
-        "Holds a `{table_ty}` for shared use, for example in a `static`. \
-         Read and write it by address through `control_table::RegisterFile`, \
-         or by field through `control_table::RegionStorage`."
+        "Holds a `{table_ty}` that several contexts share without a lock, for \
+         example in a `static`. Read and write fields with `get` and `set` and \
+         a token from `field`, or bytes by address through \
+         `control_table::RegisterFile`. No call hands out a reference into the \
+         table."
     );
     let cell_new_doc = format!("Returns a cell holding `{table_ty}::new()`.");
     let addr_mod_doc = format!("Table addresses of the fields in `{table_ty}`, by section.");
+    let field_mod_doc = format!("Field tokens of the fields in `{table_ty}`, by section.");
+    let shared_dispatch_p = if shared_dispatch_calls.is_empty() {
+        quote!()
+    } else {
+        quote!(let p = self.0.get();)
+    };
 
     Ok(quote! {
         impl #table_ty {
@@ -183,6 +232,13 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             pub const WRITABLE_WORDS: [u32; #words] = {
                 let mut w = [0u32; #words];
                 #(#writable_fill)*
+                w
+            };
+
+            #[doc(hidden)]
+            pub const UNIT_START_WORDS: [u32; #words] = {
+                let mut w = [!0u32; #words];
+                #(#unit_fill)*
                 w
             };
 
@@ -229,15 +285,32 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             pub const fn new() -> Self {
                 Self { #(#new_inits),* }
             }
+
+            /// Returns the table's bytes, the register map a host sees.
+            pub fn as_bytes(&self) -> &[u8; (#size) as usize] {
+                // SAFETY: the table is `size` bytes with no padding (asserted
+                // below), so every byte is initialized.
+                unsafe { &*(self as *const Self).cast::<[u8; (#size) as usize]>() }
+            }
+
+            /// Returns the table as a shared cell for as long as the exclusive
+            /// borrow lasts, for the byte methods of
+            /// `control_table::RegisterFile`.
+            pub fn share(&mut self) -> &#cell_ty {
+                // SAFETY: the cell is `repr(transparent)` over
+                // `UnsafeCell<Self>`, which has the layout of `Self`, and the
+                // exclusive borrow leaves the cell the only way in.
+                unsafe { &*(self as *mut Self as *const #cell_ty) }
+            }
         }
 
         #[doc = #cell_doc]
         #[repr(transparent)]
         pub struct #cell_ty(::core::cell::UnsafeCell<#table_ty>);
 
-        // SAFETY: the cell hands the table out only through `RegionStorage`
-        // and `RegisterMap`, whose callers hold the single-writer contract.
-        unsafe impl ::core::marker::Sync for #cell_ty where #table_ty: ::core::marker::Sync {}
+        // SAFETY: every safe method moves fields with atomic loads and stores
+        // and hands out no reference into the table.
+        unsafe impl ::core::marker::Sync for #cell_ty where #table_ty: ::core::marker::Send {}
 
         #[allow(clippy::new_without_default)]
         impl #cell_ty {
@@ -246,43 +319,85 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 Self(::core::cell::UnsafeCell::new(#table_ty::new()))
             }
 
-            /// Returns a shared reference to the table.
-            ///
-            /// `RegionStorage::with` does the same inside a closure, without
-            /// `unsafe`.
-            ///
-            /// # Safety
-            ///
-            /// No write to the table may happen while the reference lives,
-            /// from this context or another. See "Concurrency and safety" in
-            /// the `control_table` docs.
-            pub unsafe fn table(&self) -> &#table_ty {
-                unsafe { &*self.0.get() }
+            /// Returns a cell holding `table`.
+            pub const fn from_table(table: #table_ty) -> Self {
+                Self(::core::cell::UnsafeCell::new(table))
             }
-        }
 
-        impl ::control_table::Region for #table_ty {}
-
-        impl ::control_table::RegionStorage<#table_ty> for #cell_ty {
-            fn with<T>(&self, f: impl FnOnce(&#table_ty) -> T) -> T {
-                // SAFETY: caller upholds RegionStorage's single-writer contract.
-                unsafe { f(&*self.0.get()) }
+            /// Returns the table through the exclusive borrow.
+            pub fn get_mut(&mut self) -> &mut #table_ty {
+                self.0.get_mut()
             }
-            fn with_mut<T>(&self, f: impl FnOnce(&mut #table_ty) -> T) -> T {
-                // SAFETY: caller upholds RegionStorage's single-writer contract.
-                unsafe { f(&mut *self.0.get()) }
-            }
-        }
 
-        // SAFETY: the interior `UnsafeCell::get` returns a valid aligned
-        // pointer to the table, valid for the cell's lifetime.
-        unsafe impl ::control_table::RegionStorageRaw<#table_ty> for #cell_ty {
-            fn region_ptr(&self) -> *mut #table_ty {
+            /// Returns the table.
+            pub fn into_inner(self) -> #table_ty {
+                self.0.into_inner()
+            }
+
+            /// Loads the field `field` names, with one load.
+            #[inline(always)]
+            pub fn get<S, T>(&self, field: ::control_table::Field<S, T>) -> T
+            where
+                S: ::control_table::SectionOf<#table_ty>,
+                T: ::control_table::Scalar,
+            {
+                // SAFETY: `S: SectionOf<Table>` puts the token's field, of type
+                // `T`, inside this table, aligned for `T`.
+                unsafe {
+                    ::control_table::map::load_field(
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<T>(),
+                    )
+                }
+            }
+
+            /// Stores `value` in the field `field` names, with one store. It
+            /// runs none of the host's checks.
+            #[inline(always)]
+            pub fn set<S, T>(&self, field: ::control_table::Field<S, T>, value: T)
+            where
+                S: ::control_table::SectionOf<#table_ty>,
+                T: ::control_table::Scalar,
+            {
+                // SAFETY: as `get`.
+                unsafe {
+                    ::control_table::map::store_field(
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<T>(),
+                        value,
+                    )
+                }
+            }
+
+            /// Returns a pointer to the table, for DMA or raw access.
+            ///
+            /// Access through it is `unsafe`. Make a reference only while no
+            /// other context can touch the table, store only valid values in
+            /// `bool` and enum fields, and load or store a field another
+            /// context can access with one access of the field's width.
+            pub fn as_ptr(&self) -> *mut #table_ty {
                 self.0.get()
             }
+
+            /// Calls the hook of every hooked field that overlaps
+            /// `[abs_addr, abs_addr + len)`, with the field's current value,
+            /// loaded one unit at a time. Call it after a write or a commit
+            /// with the span written.
+            pub fn dispatch_events<H>(
+                &self,
+                #dispatch_args,
+            ) #where_clause {
+                #shared_dispatch_p
+                #(#shared_dispatch_calls)*
+            }
         }
 
-        impl ::control_table::map::RegisterMap for #cell_ty {
+        #(
+            // SAFETY: the base asserts below put the section at its `BASE`.
+            unsafe impl ::control_table::SectionOf<#table_ty> for #sec_tys {}
+        )*
+
+        // SAFETY: `base` is the cell's `UnsafeCell` pointer to the `size`-byte
+        // table; the constants are built from the same derives' layout.
+        unsafe impl ::control_table::map::RegisterMap for #cell_ty {
             const SIZE: usize = #size as usize;
             const WRITABLE: &'static [u32] = &#table_ty::WRITABLE_WORDS;
             const SECTIONS: &'static [::control_table::map::SectionMeta] =
@@ -293,6 +408,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 &#table_ty::ALLOWED_RULES;
             const CMP_FROM: &'static [u8] = &#table_ty::CMP_FROM;
             const ALLOWED_FROM: &'static [u8] = &#table_ty::ALLOWED_FROM;
+            const UNIT_START: &'static [u32] = &#table_ty::UNIT_START_WORDS;
             fn base(&self) -> *mut u8 {
                 self.0.get() as *mut u8
             }
@@ -315,7 +431,19 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #(#addr_reexports)*
         }
 
+        #[doc = #field_mod_doc]
+        pub mod field {
+            #(#field_reexports)*
+        }
+
         const _: () = {
+            assert!(
+                ::core::mem::align_of::<::core::sync::atomic::AtomicU16>()
+                    == ::core::mem::align_of::<u16>()
+                    && ::core::mem::align_of::<::core::sync::atomic::AtomicU32>()
+                        == ::core::mem::align_of::<u32>(),
+                "the shared cell needs AtomicU16 and AtomicU32 aligned like u16 and u32 on this target",
+            );
             assert!(
                 ::core::mem::size_of::<#table_ty>() == (#size as usize),
                 "Table struct size does not equal its declared size; add an explicit `_rsvd` tail array to fill the table budget",

@@ -1,0 +1,7 @@
+error[E0133]: call to unsafe function `control_table::View::<'a>::new` is unsafe and requires unsafe block
+ --> tests/ui_safe/view_new_is_unsafe.rs:6:16
+  |
+6 |     let view = control_table::View::new(core::ptr::null(), 4, 0, &[]);
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+  |
+  = note: consult the function's documentation for information on how to avoid undefined behavior

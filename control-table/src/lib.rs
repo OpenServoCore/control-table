@@ -32,7 +32,8 @@
 //! - `RegsCell`, which holds a `Regs` and is what you put in a `static`. It
 //!   implements [`RegisterMap`], so it has the byte methods of
 //!   [`RegisterFile`] (`read`, `write`, `stage`, `commit_staged`). It also
-//!   implements [`RegionStorage`] for typed access from firmware code.
+//!   has `get` and `set`, which take a [`Field`] token, for typed access
+//!   from firmware code.
 //! - An `addr` module next to the table, with one `u16` constant per field,
 //!   for example `addr::config::limits::MAX_RATIO`.
 //! - `Regs::FIELDS`, a list of [`FieldDesc`] (name, address, width, kind,
@@ -96,7 +97,7 @@
 //!     let a = addr::config::limits::MAX_RATIO;
 //!
 //!     REGS.write(a, &[80]).unwrap();
-//!     assert_eq!(REGS.read(a, 1).unwrap(), &[80]);
+//!     assert_eq!(REGS.get(field::config::limits::MAX_RATIO), 80);
 //!
 //!     let too_big = REGS.write(a, &[200]);
 //!     assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
@@ -169,16 +170,14 @@
 //!
 //! # Typed access from firmware
 //!
-//! The firmware side reads and writes fields by name, through
-//! [`RegionStorage`]. [`with`](RegionStorage::with) gives a `&Regs` to a
-//! closure, and [`with_mut`](RegionStorage::with_mut) gives a `&mut Regs`.
+//! The firmware side reads and writes fields by name, with `get` and `set`
+//! on the cell and a [`Field`] token from the generated `field` module.
 //! These do not run the access checks or the rules. The compare rules are for
 //! the host, and Rust's types already keep a `bool` or enum field valid.
-//! [`RegionStorageRaw`] gives a raw pointer to the table, for DMA
-//! or for volatile access to one field.
+//! `as_ptr` gives a raw pointer to the table, for DMA.
 //!
 //! ```
-//! # use control_table::{Block, RegionStorage, RegisterFile, Table};
+//! # use control_table::{Block, RegisterFile, Table};
 //! # #[repr(C)]
 //! # #[derive(Block)]
 //! # pub struct Limits {
@@ -208,11 +207,13 @@
 //! let regs = RegsCell::new();
 //!
 //! // The firmware sets a read-only field. The host cannot write it.
-//! regs.with_mut(|t| t.config.limits.model = 0x0102);
-//! assert_eq!(regs.read(addr::config::limits::MODEL, 2).unwrap(), &[0x02, 0x01]);
+//! regs.set(field::config::limits::MODEL, 0x0102);
+//! let mut bytes = [0u8; 2];
+//! regs.read(addr::config::limits::MODEL, &mut bytes).unwrap();
+//! assert_eq!(bytes, [0x02, 0x01]);
 //!
 //! regs.write(addr::config::limits::MAX_RATIO, &[42]).unwrap();
-//! assert_eq!(regs.with(|t| t.config.limits.max_ratio), 42);
+//! assert_eq!(regs.get(field::config::limits::MAX_RATIO), 42);
 //! # }
 //! ```
 //!
@@ -261,7 +262,7 @@
 //! let mut staged = StagedWrites::new();
 //!
 //! regs.stage(MAX_RATIO, &[50], &mut staged).unwrap();
-//! assert_eq!(regs.read(MAX_RATIO, 1).unwrap(), &[0]); // not stored yet
+//! assert_eq!(regs.get(field::config::limits::MAX_RATIO), 0); // not stored yet
 //!
 //! // A second message stages one good write, then a bad one. Back out of
 //! // the whole message.
@@ -272,7 +273,9 @@
 //! staged.revert_to(&snap);
 //!
 //! regs.commit_staged(&mut staged);
-//! assert_eq!(regs.read(MAX_RATIO, 2).unwrap(), &[50, 0]);
+//! let mut bytes = [0u8; 2];
+//! regs.read(MAX_RATIO, &mut bytes).unwrap();
+//! assert_eq!(bytes, [50, 0]);
 //! assert!(staged.is_empty());
 //! # }
 //! ```
@@ -299,7 +302,7 @@
 //! setup, and the [`Block`] derive docs have the attribute details.
 //!
 //! ```
-//! # use control_table::{Block, RegionStorage, RegisterFile, Table};
+//! # use control_table::{Block, RegisterFile, Table};
 //! pub trait Hooks {
 //!     fn on_mode(&mut self, v: u8);
 //! }
@@ -343,7 +346,7 @@
 //! regs.write(a, &[3]).unwrap();
 //!
 //! let mut seen = Seen(None);
-//! regs.with(|t| t.dispatch_events(a, 1, &mut seen));
+//! regs.dispatch_events(a, 1, &mut seen);
 //! assert_eq!(seen.0, Some(3));
 //! # }
 //! ```
@@ -367,8 +370,8 @@
 //!
 //! - **One writer at a time.** At most one context writes to a cell at any
 //!   time. A write is a call to `write`, `write_split`, `store_split`,
-//!   `commit_staged` or [`with_mut`](RegionStorage::with_mut), or a store
-//!   through [`region_ptr`](RegionStorageRaw::region_ptr). If more than one
+//!   `commit_staged` or `with_mut`, or a store
+//!   through `region_ptr`. If more than one
 //!   context writes, put each write inside a critical section.
 //! - **No borrow across a write.** Do not hold the slice from `read`, or the
 //!   reference from `with`, `with_mut` or the cell's `table()`, while a write
@@ -377,7 +380,7 @@
 //!   cell from inside a `with_mut` closure on the same cell. That makes a
 //!   second reference to the table while the `&mut` is alive.
 //! - **Only checked bytes.** `store_split`, and
-//!   [`StagedWrites::push`] followed by `commit_staged`, store bytes without
+//!   `StagedWrites::push` followed by `commit_staged`, store bytes without
 //!   the access check or the rules. Pass them only bytes that passed
 //!   `check_split` or `stage` on the same table. Otherwise a `bool` or enum
 //!   field can end up holding a byte that is not one of its values.
@@ -403,8 +406,6 @@
 //! - `fn-align` (nightly) aligns the hot read and write functions to 4 bytes.
 //!   It is for chips where the time to fetch a function depends on where it
 //!   starts.
-//! - `sync-unsafe-cell` (nightly) implements [`RegionStorage`] and
-//!   [`RegionStorageRaw`] for `core::cell::SyncUnsafeCell<Regs>`.
 //!
 //! No feature is on by default.
 //!
@@ -434,19 +435,18 @@
 //! # Toolchain
 //!
 //! The crate builds on stable Rust, edition 2024. The minimum version is in
-//! `rust-version` in `Cargo.toml`. Only the `fn-align` and
-//! `sync-unsafe-cell` features need nightly.
+//! `rust-version` in `Cargo.toml`. Only the `fn-align` feature needs
+//! nightly.
 
 #![no_std]
 #![cfg_attr(feature = "fn-align", feature(fn_align))]
-#![cfg_attr(feature = "sync-unsafe-cell", feature(sync_unsafe_cell))]
 
 pub mod descriptor;
+mod field;
 // Used by the derive's generated code and the crate's own tests; the user API
 // is re-exported at the root.
 #[doc(hidden)]
 pub mod map;
-mod region;
 // Rule descriptors and check bodies that the derive's generated code calls.
 #[doc(hidden)]
 pub mod rules;
@@ -496,22 +496,27 @@ pub const BOOL_ALLOWED: &[u8] = &[0, 1];
 /// refuse any other byte in a field of this type, and `VARIANTS` for the
 /// field's [`FieldDesc`].
 ///
-/// Do not implement it by hand. The write checks trust `ALLOWED`. A byte that
-/// is not a variant of the enum, stored in an enum field, is undefined
-/// behavior when firmware reads the field.
+/// # Safety
+///
+/// Only the [`Enum`] derive implements it. The write checks trust `ALLOWED`:
+/// it lists exactly the discriminants of `Self`, a `#[repr(u8)]` enum. A byte
+/// that is not a variant, stored in an enum field, is undefined behavior when
+/// firmware reads the field.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not expose an `ALLOWED` discriminant slice",
     label = "missing `#[derive(control_table::Enum)]`",
     note = "add `#[derive(Enum)]` and `#[repr(u8)]` to `{Self}` to generate `ALLOWED`"
 )]
-pub trait HasAllowed {
+pub unsafe trait HasAllowed {
     /// The discriminant of every variant, in declaration order.
     const ALLOWED: &'static [u8];
     /// The name and discriminant of every variant, in declaration order.
     const VARIANTS: &'static [descriptor::EnumVariant];
 }
 
-pub use region::{Region, RegionStorage, RegionStorageRaw};
+#[doc(hidden)]
+pub use field::FieldType;
+pub use field::{Field, Scalar, SectionOf};
 pub use stage::{STAGE_DATA_CAP, STAGE_ENTRY_CAP, Snapshot, StagedWrites};
 
 pub use control_table_derive::{Block, Enum, Section, Table};

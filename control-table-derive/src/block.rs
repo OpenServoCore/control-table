@@ -102,12 +102,24 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let mut new_inits: Vec<TokenStream2> = Vec::new();
     let mut kept_idents: Vec<&Ident> = Vec::new();
     let mut kept_upper: Vec<Ident> = Vec::new();
+    let mut kept_index: Vec<proc_macro2::Literal> = Vec::new();
+    let mut kept_tys: Vec<&Type> = Vec::new();
+    let mut kept_token_tys: Vec<TokenStream2> = Vec::new();
+    let mut units: Vec<TokenStream2> = Vec::new();
     let mut hook_bindings: Vec<HookBinding> = Vec::new();
 
-    for field in &fields.named {
+    for (index, field) in fields.named.iter().enumerate() {
         let name = field.ident.as_ref().unwrap();
         let ty = &field.ty;
         let attrs = parse_field_attrs(&field.attrs)?;
+
+        units.push(quote! {
+            (
+                ::core::mem::offset_of!(#struct_ty, #name) as u16,
+                ::core::mem::size_of::<#ty>() as u16,
+                ::control_table::map::unit_width::<#ty>() as u16,
+            )
+        });
 
         if let Some(hook_path) = &attrs.hook {
             let resolved = resolve_hook_path(hook_path, hooks_trait.as_ref())?;
@@ -217,12 +229,35 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         kept_upper.push(Ident::new(&name.to_string().to_uppercase(), name.span()));
         kept_idents.push(name);
+        let index = proc_macro2::Literal::usize_unsuffixed(index);
+        // A primitive resolves in the `field` module as written; any other
+        // type is named through the block so the block's imports are not
+        // needed there.
+        kept_token_tys.push(if is_primitive_type(ty) {
+            quote!(#ty)
+        } else {
+            quote!(<$bty as ::control_table::FieldType<#index>>::T)
+        });
+        kept_index.push(index);
+        kept_tys.push(ty);
     }
 
     let addr_docs: Vec<String> = kept_idents
         .iter()
         .map(|f| format!("Table address of `{struct_ty}::{f}`."))
         .collect();
+    let field_docs: Vec<String> = kept_idents
+        .iter()
+        .zip(&kept_tys)
+        .map(|(f, ty)| {
+            let ty = quote!(#ty)
+                .to_string()
+                .replace(" ;", ";")
+                .replace(" :: ", "::");
+            format!("Field token of `{struct_ty}::{f}`, a `{ty}`.")
+        })
+        .collect();
+    let n_units = units.len();
     let n_writable = writable.len();
     let n_fields = field_descs.len();
     let n_cmp = cmp_rules.len();
@@ -254,7 +289,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             #[doc(hidden)]
             pub const CT_FIELDS: [::control_table::descriptor::FieldDesc; #n_fields] =
                 [#(#field_descs),*];
+
+            // (offset, size, unit width) of every field, skipped ones included,
+            // for the table's `UNIT_START`.
+            #[doc(hidden)]
+            pub const CT_UNITS: [(u16, u16, u16); #n_units] = [#(#units),*];
         }
+
+        #(
+            impl ::control_table::FieldType<#kept_index> for #struct_ty {
+                type T = #kept_tys;
+            }
+        )*
 
         #[allow(clippy::new_without_default)]
         impl #struct_ty {
@@ -281,6 +327,20 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     #[doc = #addr_docs]
                     pub const #kept_upper: u16 =
                         $base + ::core::mem::offset_of!($bty, #kept_idents) as u16;
+                )*
+            };
+            (@field_consts base = $base:expr, block_ty = $bty:path, section_ty = $sty:path) => {
+                #(
+                    #[doc = #field_docs]
+                    pub const #kept_upper: ::control_table::Field<$sty, #kept_token_tys> = {
+                        // SAFETY: the field's table address in section `$sty`,
+                        // of the field's own type.
+                        unsafe {
+                            ::control_table::Field::new(
+                                $base + ::core::mem::offset_of!($bty, #kept_idents) as u16,
+                            )
+                        }
+                    };
                 )*
             };
         }
@@ -317,10 +377,42 @@ fn build_hooks_emit(struct_ty: &Ident, bindings: &[HookBinding<'_>]) -> TokenStr
         quote!(where H: #(#unique_traits)+*)
     };
 
+    let shared_body: Vec<TokenStream2> = bindings
+        .iter()
+        .map(|b| {
+            let field_ident = b.field_ident;
+            let field_ty = b.field_ty;
+            let trait_path = &b.trait_path;
+            let method_ident = &b.method_ident;
+            quote! {
+                {
+                    let __f_lo = block_base as u32
+                        + ::core::mem::offset_of!(#struct_ty, #field_ident) as u32;
+                    let __f_hi = __f_lo + ::core::mem::size_of::<#field_ty>() as u32;
+                    let __w_lo = abs_addr as u32;
+                    let __w_hi = __w_lo + len as u32;
+                    if __w_lo < __f_hi && __f_lo < __w_hi {
+                        // SAFETY: the caller's `p` points to this block in a
+                        // cell; the field is loaded one unit at a time.
+                        let __v = unsafe {
+                            ::control_table::map::load_field(&raw mut (*p).#field_ident)
+                        };
+                        <H as #trait_path>::#method_ident(hooks, __v);
+                    }
+                }
+            }
+        })
+        .collect();
+
     let dispatch_args = if bindings.is_empty() {
         quote!(_abs_addr: u16, _len: u16, _block_base: u16, _hooks: &mut H)
     } else {
         quote!(abs_addr: u16, len: u16, block_base: u16, hooks: &mut H)
+    };
+    let shared_args = if bindings.is_empty() {
+        quote!(_p: *mut Self, #dispatch_args)
+    } else {
+        quote!(p: *mut Self, #dispatch_args)
     };
 
     quote! {
@@ -332,6 +424,19 @@ fn build_hooks_emit(struct_ty: &Ident, bindings: &[HookBinding<'_>]) -> TokenStr
                 #dispatch_args,
             ) #where_clause {
                 #(#body)*
+            }
+
+            /// `dispatch_events` through a pointer into a shared cell, with
+            /// no reference to the block.
+            ///
+            /// # Safety
+            ///
+            /// `p` points to this block inside a table cell.
+            #[doc(hidden)]
+            pub unsafe fn ct_dispatch_shared<H>(
+                #shared_args,
+            ) #where_clause {
+                #(#shared_body)*
             }
         }
     }
@@ -505,6 +610,19 @@ const PRIMITIVE_INTS: &[&str] = &[
 
 fn is_primitive(name: &str) -> bool {
     PRIMITIVE_INTS.contains(&name) || matches!(name, "f32" | "f64")
+}
+
+/// A primitive, `bool`, or an array of them: a type that means the same in
+/// any module.
+fn is_primitive_type(ty: &Type) -> bool {
+    match ty {
+        Type::Array(arr) => is_primitive_type(&arr.elem),
+        Type::Path(tp) => tp
+            .path
+            .get_ident()
+            .is_some_and(|i| is_primitive(&i.to_string()) || i == "bool"),
+        _ => false,
+    }
 }
 
 /// `(width, signed)` for a Cmp rule; errors on u32/arrays/other (no wider Cmp).
