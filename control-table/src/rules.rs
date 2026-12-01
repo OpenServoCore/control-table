@@ -350,6 +350,23 @@ pub const fn allowed_from<const N: usize>(rules: &[AllowedRule]) -> [u8; N] {
     out
 }
 
+// The enum/bool rules whose byte lies in `[lo, hi)`, in address order. The
+// walk starts at the `ALLOWED_FROM` entry for `lo`, like `for_each_rule`.
+pub fn allowed_rules_in<M: RegisterMap + ?Sized>(
+    lo: usize,
+    hi: usize,
+) -> impl Iterator<Item = &'static AllowedRule> {
+    let from = M::ALLOWED_FROM
+        .get(lo / RULE_CHUNK)
+        .map_or(0, |&i| i as usize);
+    M::ALLOWED_RULES
+        .get(from..)
+        .unwrap_or(&[])
+        .iter()
+        .take_while(move |r| (r.addr as usize) < hi)
+        .filter(move |r| r.addr as usize >= lo)
+}
+
 // Run `allowed` on every enum/bool rule, then `cmp` on every compare rule,
 // that overlaps `[lo, hi)`, each in address order; the first error stops
 // the walk. Each walk starts at its `*_FROM` entry for `lo` and stops at
@@ -844,6 +861,20 @@ mod tests {
                     .map(|r| (r.addr, r.spec));
                 assert!(a.iter().copied().eq(want_a), "allowed [{lo}, {hi})");
                 assert!(c.iter().copied().eq(want_c), "cmp [{lo}, {hi})");
+            }
+        }
+    }
+
+    #[test]
+    fn the_allowed_walk_matches_a_full_scan() {
+        for lo in 0..CHUNKED_SIZE {
+            for hi in lo..=CHUNKED_SIZE {
+                let got = allowed_rules_in::<Chunked>(lo, hi).map(|r| r.addr);
+                let want = CHUNKED_ALLOWED
+                    .iter()
+                    .filter(|r| (lo..hi).contains(&(r.addr as usize)))
+                    .map(|r| r.addr);
+                assert!(got.eq(want), "allowed [{lo}, {hi})");
             }
         }
     }

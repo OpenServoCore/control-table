@@ -242,6 +242,63 @@ pub trait RegisterFile: RegisterMap {
         unsafe { store_units(self.base().add(addr as usize), head, tail) }
     }
 
+    /// Checks that `bytes` hold a valid value in every `bool` and enum field
+    /// they cover, taken as the bytes of the register map at `addr`.
+    ///
+    /// This is the check for bytes that did not come from the host, like an
+    /// image the firmware saved to flash and reads back at boot. It runs only
+    /// the `bool` and enum rules, the ones that keep the table's memory
+    /// valid. It does not look at what is writable, and it runs no compare
+    /// rule. It needs no table, so it is called on the cell type:
+    /// `RegsCell::check_values(addr, bytes)`.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::OutOfRange`] when the span goes past the end of the map.
+    /// - [`Error::Validation`] with [`ValidationKind::Enum`] when a byte is
+    ///   not a value of its `bool` or enum field.
+    ///
+    /// [`ValidationKind::Enum`]: crate::ValidationKind::Enum
+    fn check_values(addr: u16, bytes: &[u8]) -> Result<(), Error> {
+        let lo = addr as usize;
+        let hi = match lo.checked_add(bytes.len()) {
+            Some(hi) if hi <= Self::SIZE => hi,
+            _ => return Err(Error::OutOfRange),
+        };
+        for r in rules::allowed_rules_in::<Self>(lo, hi) {
+            match bytes.get(r.addr as usize - lo) {
+                Some(b) if !r.allowed.contains(b) => {
+                    return Err(Error::Validation(crate::ValidationKind::Enum));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Stores `src` at `addr` as the firmware does, without the host's
+    /// checks. It is the byte form of the cell's `set`.
+    ///
+    /// The host's [`write`](RegisterFile::write) refuses a read-only byte and
+    /// runs the compare rules. This does neither, so the firmware can fill
+    /// read-only fields and restore saved values with it. It still runs
+    /// [`check_values`](RegisterFile::check_values) first, so it cannot put a
+    /// byte that is not one of its values into a `bool` or enum field. Each
+    /// field is stored whole, like `write` stores. An empty `src` stores
+    /// nothing.
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`check_values`](RegisterFile::check_values). On an
+    /// error nothing is stored.
+    fn set_bytes(&self, addr: u16, src: &[u8]) -> Result<(), Error> {
+        Self::check_values(addr, src)?;
+        // SAFETY: `check_values` put the span inside the map and kept every
+        // `bool` and enum byte valid.
+        unsafe { store_fields(self.base(), Self::UNIT_START, addr as usize, src, &[]) };
+        Ok(())
+    }
+
     /// Checks `src` like [`write`](RegisterFile::write), then adds it to
     /// `staged` instead of storing it.
     ///

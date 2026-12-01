@@ -100,7 +100,7 @@ These go in `#[ct_field(...)]` on a block field:
 
 A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. These two checks need no attribute. An array of `bool` or of an enum is checked element by element. A set of flags is best held in a `Flags` type (see the next section) or in one integer field with `bits`, rather than in an array of `bool`.
 
-The host's writes run these checks. The firmware's own `set` does not, so the firmware can set a read-only field or a value past a bound.
+The host's writes run these checks. The firmware's own `set` and `set_bytes` do not, so the firmware can set a read-only field or a value past a bound.
 
 ## Flags and bit fields
 
