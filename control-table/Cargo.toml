@@ -15,6 +15,8 @@ heapless.workspace             = true
 control-table-derive.workspace = true
 defmt                          = { version = "1", optional = true }
 bitflags                       = { version = "2", optional = true }
+serde                          = { version = "1", features = ["derive"], optional = true }
+serde_json                     = { version = "1", optional = true }
 
 [dev-dependencies]
 trybuild = "1"
@@ -30,15 +32,27 @@ required-features = ["bitflags"]
 name              = "flags_ui"
 required-features = ["bitflags"]
 
+# The round trip covers a `Flags` field, so it needs `bitflags` too.
+[[test]]
+name              = "host"
+required-features = ["host", "bitflags"]
+
 [[example]]
 name              = "flags"
 required-features = ["bitflags"]
+
+[[example]]
+name              = "export"
+required-features = ["host"]
 
 [features]
 default          = []
 defmt            = ["dep:defmt"]
 # `#[derive(Flags)]`, for `bitflags` types as table fields.
 bitflags         = ["dep:bitflags"]
+# `control_table::host`: export descriptors to JSON, read them back and code
+# values. Needs `std`.
+host             = ["dep:serde", "dep:serde_json"]
 # Nightly: pin the hot read and write paths to 4-byte function alignment, for
 # targets where a function's fetch timing depends on where it starts.
 fn-align         = []
@@ -46,4 +60,4 @@ fn-align         = []
 [package.metadata.docs.rs]
 # The nightly-only features stay off so the docs build does not depend on an
 # unstable library feature.
-features = ["defmt", "bitflags"]
+features = ["defmt", "bitflags", "host"]
