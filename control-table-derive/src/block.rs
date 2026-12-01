@@ -219,6 +219,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         kept_idents.push(name);
     }
 
+    let addr_docs: Vec<String> = kept_idents
+        .iter()
+        .map(|f| format!("Table address of `{struct_ty}::{f}`."))
+        .collect();
     let n_writable = writable.len();
     let n_fields = field_descs.len();
     let n_cmp = cmp_rules.len();
@@ -231,24 +235,30 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     Ok(quote! {
         impl #struct_ty {
+            /// Size of the block in bytes.
             pub const CT_SIZE: u16 = ::core::mem::size_of::<Self>() as u16;
+            #[doc(hidden)]
             pub const CT_WRITABLE: [(u16, u16); #n_writable] = [#(#writable),*];
 
             // Block-relative rule descriptors; the Section derive rebases `addr`
             // into table-absolute form (register RHS addrs are already absolute).
+            #[doc(hidden)]
             pub const CT_CMP_RULES: [::control_table::rules::CmpRule; #n_cmp] =
                 [#(#cmp_rules),*];
+            #[doc(hidden)]
             pub const CT_ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] =
                 [#(#allowed_rules),*];
 
             // Block-relative field descriptors; the Section derive rebases
             // `addr` into table-absolute form.
+            #[doc(hidden)]
             pub const CT_FIELDS: [::control_table::descriptor::FieldDesc; #n_fields] =
                 [#(#field_descs),*];
         }
 
         #[allow(clippy::new_without_default)]
         impl #struct_ty {
+            /// Returns the block with every field at its starting value.
             pub const fn new() -> Self {
                 Self { #(#new_inits),* }
             }
@@ -268,6 +278,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         macro_rules! #meta_macro {
             (@addr_consts base = $base:expr, block_ty = $bty:path) => {
                 #(
+                    #[doc = #addr_docs]
                     pub const #kept_upper: u16 =
                         $base + ::core::mem::offset_of!($bty, #kept_idents) as u16;
                 )*
@@ -314,6 +325,8 @@ fn build_hooks_emit(struct_ty: &Ident, bindings: &[HookBinding<'_>]) -> TokenStr
 
     quote! {
         impl #struct_ty {
+            /// Calls the hook of every hooked field that overlaps
+            /// `[abs_addr, abs_addr + len)`, with the block at `block_base`.
             pub fn dispatch_events<H>(
                 &self,
                 #dispatch_args,

@@ -1,12 +1,17 @@
 use crate::Error;
 
-/// Total staging buffer for staged write data, in bytes; staged writes stay
-/// here until a commit, so the cap must fit the largest single write the
-/// caller stages. Override with `CONTROL_TABLE_STAGE_DATA_CAP`.
+/// Bytes of staged data a [`StagedWrites`] holds, summed over its writes.
+///
+/// It must hold the largest single write you stage. 256 by default. Set it
+/// with the `CONTROL_TABLE_STAGE_DATA_CAP` environment variable at build time
+/// (see [Build-time settings](crate#build-time-settings)).
 pub const STAGE_DATA_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_DATA_CAP"), 256);
 
-/// Max number of staged entries before a commit. Override with
-/// `CONTROL_TABLE_STAGE_ENTRY_CAP`.
+/// Number of staged writes a [`StagedWrites`] holds.
+///
+/// 16 by default. Set it with the `CONTROL_TABLE_STAGE_ENTRY_CAP` environment
+/// variable at build time (see
+/// [Build-time settings](crate#build-time-settings)).
 pub const STAGE_ENTRY_CAP: usize = env_usize(option_env!("CONTROL_TABLE_STAGE_ENTRY_CAP"), 16);
 
 const fn env_usize(value: Option<&'static str>, default: usize) -> usize {
@@ -39,9 +44,14 @@ pub(crate) struct StagedEntry {
     data_off: u16,
 }
 
-/// Caller-held transaction handle. Hand to `revert_to` to discard pushes
-/// since capture, or to `iter_from` to walk them. Nesting is free - each
-/// caller holds its own.
+/// A point in a [`StagedWrites`] buffer, from [`StagedWrites::snapshot`].
+///
+/// Pass it to [`revert_to`](StagedWrites::revert_to) to drop the writes staged
+/// after it, or to [`iter_from`](StagedWrites::iter_from) to walk them. You
+/// can hold several at once, for example one per nested message.
+///
+/// A snapshot belongs to the buffer it came from, and it goes stale once that
+/// buffer is reverted or cleared to a point before it.
 #[derive(Copy, Clone)]
 pub struct Snapshot {
     pub(crate) data: u16,
@@ -58,12 +68,21 @@ impl Snapshot {
     };
 }
 
+/// A fixed-size buffer of writes that passed their checks and wait for a
+/// commit.
+///
+/// Fill it with [`RegisterFile::stage`](crate::RegisterFile::stage) and store
+/// it with [`RegisterFile::commit_staged`](crate::RegisterFile::commit_staged).
+/// It holds up to [`STAGE_ENTRY_CAP`] writes and [`STAGE_DATA_CAP`] bytes in
+/// all. It is plain data with no reference to a table, so you can keep it in a
+/// `static` or on the stack. See [Staged writes](crate#staged-writes).
 pub struct StagedWrites {
     pub(crate) data: heapless::Vec<u8, STAGE_DATA_CAP>,
     pub(crate) entries: heapless::Vec<StagedEntry, STAGE_ENTRY_CAP>,
 }
 
 impl StagedWrites {
+    /// Returns an empty buffer.
     pub const fn new() -> Self {
         Self {
             data: heapless::Vec::new(),
@@ -71,15 +90,19 @@ impl StagedWrites {
         }
     }
 
+    /// Drops every staged write.
     pub fn clear(&mut self) {
         self.data.clear();
         self.entries.clear();
     }
 
+    /// Returns `true` when nothing is staged.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// Marks the current end of the buffer, for a later
+    /// [`revert_to`](Self::revert_to) or [`iter_from`](Self::iter_from).
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             data: self.data.len() as u16,
@@ -87,18 +110,36 @@ impl StagedWrites {
         }
     }
 
-    /// Discard everything pushed since `snap`. Infallible: truncation only.
+    /// Drops every write staged after `snap` was taken.
+    ///
+    /// The writes staged before it stay. A snapshot past the current end
+    /// changes nothing.
     pub fn revert_to(&mut self, snap: &Snapshot) {
         self.data.truncate(snap.data as usize);
         self.entries.truncate(snap.entries as usize);
     }
 
+    /// Adds `src` at `addr` as one staged write, without any check.
+    ///
+    /// [`RegisterFile::stage`](crate::RegisterFile::stage) checks the bytes
+    /// against a table and then calls this. Calling it yourself skips those
+    /// checks, and [`commit_staged`](crate::RegisterFile::commit_staged)
+    /// stores whatever is in the buffer. Use it only for bytes you have
+    /// checked another way (see
+    /// [Concurrency and safety](crate#concurrency-and-safety)).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StagingFull`] when the bytes or one more write do not fit.
+    /// Nothing is staged then.
     pub fn push(&mut self, addr: u16, src: &[u8]) -> Result<(), Error> {
         self.push_split(addr, src, &[])
     }
 
-    /// As [`push`](Self::push) but with the source split across the ring seam:
-    /// `head` then `tail` land contiguously in one staged entry.
+    /// Like [`push`](Self::push), with the source in two pieces.
+    ///
+    /// `head` and `tail` become one staged write at `addr`, `tail` right after
+    /// `head`.
     pub fn push_split(&mut self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
         let data_off = self.data.len();
         let total = head.len() + tail.len();
@@ -122,11 +163,18 @@ impl StagedWrites {
         Ok(())
     }
 
-    /// Walk every staged entry, oldest first.
+    /// Returns every staged write as `(addr, bytes)`, oldest first.
     pub fn iter_all(&self) -> impl Iterator<Item = (u16, &[u8])> + '_ {
         self.iter_from(&Snapshot::ZERO)
     }
 
+    /// Returns the writes staged after `snap` as `(addr, bytes)`, oldest
+    /// first.
+    ///
+    /// # Panics
+    ///
+    /// When `snap` is past the current end of the buffer. That happens when
+    /// the buffer was reverted or cleared to a point before `snap`.
     pub fn iter_from(&self, snap: &Snapshot) -> impl Iterator<Item = (u16, &[u8])> + '_ {
         self.entries[snap.entries as usize..].iter().map(|e| {
             let lo = e.data_off as usize;

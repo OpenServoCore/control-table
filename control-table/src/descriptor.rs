@@ -1,50 +1,108 @@
-//! Machine-readable field descriptors emitted alongside the runtime consts by
-//! the Block/Section/Table derives. A host-side exporter can walk a table's
-//! `FIELDS` to produce a device description.
+//! Field descriptors for a host tool.
 //!
-//! These consts cost the flash image nothing when firmware never references
-//! them: a Rust const is lazy, materialized only where it is used, so the
-//! exporter-only descriptor data never lands in the device binary. No feature
-//! gate is needed.
+//! The derives build a [`FieldDesc`] for every field that is not skipped. A
+//! table's `FIELDS` constant lists them all with their table addresses, in
+//! address order. A host tool can walk it to print a register list or to
+//! generate a client.
+//!
+//! ```
+//! # use control_table::{Block, Table};
+//! use control_table::{FieldDesc, FieldKind};
+//! # #[repr(C)]
+//! # #[derive(Block)]
+//! # pub struct Limits {
+//! #     #[ct_field(access = ro)]
+//! #     pub model: u16,
+//! #     #[ct_field(ge = 10u8, le = 100u8)]
+//! #     pub max_ratio: u8,
+//! #     pub enabled: bool,
+//! # }
+//! # mod config {
+//! #     use super::Limits;
+//! #     use control_table::Section;
+//! #     #[repr(C)]
+//! #     #[derive(Section)]
+//! #     #[ct_section(base = 0, size = 4)]
+//! #     pub struct Config {
+//! #         pub limits: Limits,
+//! #     }
+//! # }
+//! # #[repr(C)]
+//! # #[derive(Table)]
+//! # #[ct_table(size = 4)]
+//! # pub struct Regs {
+//! #     pub config: config::Config,
+//! # }
+//!
+//! # fn main() {
+//! let ratio: &FieldDesc = &Regs::FIELDS[1];
+//! assert_eq!(ratio.name, "max_ratio");
+//! assert_eq!(ratio.addr, addr::config::limits::MAX_RATIO);
+//! assert_eq!((ratio.width, ratio.writable), (1, true));
+//! assert_eq!(ratio.kind, FieldKind::UInt);
+//! assert_eq!((ratio.min, ratio.max), (Some(10), Some(100)));
+//! assert_eq!(Regs::FIELDS[2].kind, FieldKind::Bool);
+//! # }
+//! ```
+//!
+//! These are `const` items. Rust places a `const` in the binary only where
+//! code uses it, so firmware that never reads `FIELDS` carries none of this
+//! data.
 
-/// One variant of an `Enum`-derived field, name paired with its discriminant.
+/// One variant of an [`Enum`](crate::Enum) type, its name and its value.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct EnumVariant {
+    /// The variant's name as written in the source.
     pub name: &'static str,
+    /// The variant's discriminant.
     pub value: u8,
 }
 
-/// Field value shape. `Enum` carries the deriving type's variants so the
-/// exporter can render symbolic names.
+/// The type of value a field holds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FieldKind {
+    /// An unsigned integer, little-endian.
     UInt,
+    /// A signed integer, little-endian two's complement.
     Int,
+    /// A `bool`, one byte that is 0 or 1.
     Bool,
+    /// An [`Enum`](crate::Enum) type, one byte that is one of the listed
+    /// variants.
     Enum(&'static [EnumVariant]),
+    /// Raw bytes. Arrays and floats are `Bytes`.
     Bytes,
 }
 
-/// One field of a control table: identity, table-absolute placement, access,
-/// value shape, and inclusive scalar bounds from immediate compare rules.
+/// One field of a table, as a host tool sees it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FieldDesc {
+    /// The field's name as written in the block struct.
     pub name: &'static str,
-    /// Table-absolute after the Section rebase.
+    /// The field's address in the register map.
     pub addr: u16,
     /// Field width in bytes.
     pub width: u16,
+    /// `true` when the host can write the field, `false` for a read-only
+    /// field.
     pub writable: bool,
+    /// The type of value the field holds.
     pub kind: FieldKind,
-    /// Inclusive, from immediate compare rules only (register-RHS and abs
-    /// bounds do not export).
+    /// The smallest value the compare rules allow, inclusive.
+    ///
+    /// It comes from `ge`, `gt` and `within` with a constant on the right.
+    /// A bound that names another field, and any bound on an `abs` field, is
+    /// `None`.
     pub min: Option<i32>,
+    /// The largest value the compare rules allow, inclusive. Built like
+    /// [`min`](Self::min) from `le`, `lt` and `within`.
     pub max: Option<i32>,
 }
 
 impl FieldDesc {
-    /// Zero-fill element for the const concat arrays, mirroring the rules
-    /// arrays' filler.
+    // Zero-fill element for the derive's const concat arrays, mirroring the
+    // rules arrays' filler.
+    #[doc(hidden)]
     pub const EMPTY: FieldDesc = FieldDesc {
         name: "",
         addr: 0,

@@ -169,15 +169,24 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     // keeps `base()`'s pointer mutably-provenanced (writes through a `&#table_ty`
     // would be UB).
     let cell_ty = format_ident!("{table_ty}Cell");
+    let cell_doc = format!(
+        "Holds a `{table_ty}` for shared use, for example in a `static`. \
+         Read and write it by address through `control_table::RegisterFile`, \
+         or by field through `control_table::RegionStorage`."
+    );
+    let cell_new_doc = format!("Returns a cell holding `{table_ty}::new()`.");
+    let addr_mod_doc = format!("Table addresses of the fields in `{table_ty}`, by section.");
 
     Ok(quote! {
         impl #table_ty {
+            #[doc(hidden)]
             pub const WRITABLE_WORDS: [u32; #words] = {
                 let mut w = [0u32; #words];
                 #(#writable_fill)*
                 w
             };
 
+            #[doc(hidden)]
             pub const CMP_RULES: [::control_table::rules::CmpRule; #n_cmp] = {
                 let mut out =
                     [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
@@ -186,6 +195,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 out
             };
 
+            #[doc(hidden)]
             pub const ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] = {
                 let mut out =
                     [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
@@ -194,13 +204,17 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 out
             };
 
+            #[doc(hidden)]
             pub const CMP_FROM: [u8; #chunks] = ::control_table::map::cmp_from(&Self::CMP_RULES);
 
+            #[doc(hidden)]
             pub const ALLOWED_FROM: [u8; #chunks] =
                 ::control_table::map::allowed_from(&Self::ALLOWED_RULES);
 
             // Table-absolute field descriptors for the host-side exporter; not
             // in the RegisterMap trait - the exporter names the table directly.
+            /// The descriptor of every field that is not skipped, in address
+            /// order, with table addresses.
             pub const FIELDS: [::control_table::descriptor::FieldDesc; #n_fields] = {
                 let mut out = [::control_table::descriptor::FieldDesc::EMPTY; #n_fields];
                 let mut __n = 0;
@@ -211,11 +225,13 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         #[allow(clippy::new_without_default)]
         impl #table_ty {
+            /// Returns the table with every field at its starting value.
             pub const fn new() -> Self {
                 Self { #(#new_inits),* }
             }
         }
 
+        #[doc = #cell_doc]
         #[repr(transparent)]
         pub struct #cell_ty(::core::cell::UnsafeCell<#table_ty>);
 
@@ -225,15 +241,21 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         #[allow(clippy::new_without_default)]
         impl #cell_ty {
+            #[doc = #cell_new_doc]
             pub const fn new() -> Self {
                 Self(::core::cell::UnsafeCell::new(#table_ty::new()))
             }
 
-            /// Shared view of the underlying table (e.g. for `dispatch_events`).
+            /// Returns a shared reference to the table.
+            ///
+            /// `RegionStorage::with` does the same inside a closure, without
+            /// `unsafe`.
             ///
             /// # Safety
-            /// Caller upholds the single-writer contract: no `&mut` to the table
-            /// may be live for the borrow.
+            ///
+            /// No write to the table may happen while the reference lives,
+            /// from this context or another. See "Concurrency and safety" in
+            /// the `control_table` docs.
             pub unsafe fn table(&self) -> &#table_ty {
                 unsafe { &*self.0.get() }
             }
@@ -277,6 +299,9 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         }
 
         impl #table_ty {
+            /// Calls the hook of every hooked field that overlaps
+            /// `[abs_addr, abs_addr + len)`, with the field's current value.
+            /// Call it after a write or a commit with the span written.
             pub fn dispatch_events<H>(
                 &self,
                 #dispatch_args,
@@ -285,6 +310,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         }
 
+        #[doc = #addr_mod_doc]
         pub mod addr {
             #(#addr_reexports)*
         }

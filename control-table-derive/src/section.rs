@@ -120,11 +120,13 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .iter()
         .zip(&block_ty_idents)
         .map(|(name, block_ty_ident)| {
+            let block_doc = format!("Table addresses of the fields of `{struct_ty}::{name}`.");
             let meta_macro = Ident::new(
                 &crate::common::flat_meta_macro_name(block_ty_ident),
                 block_ty_ident.span(),
             );
             quote! {
+                #[doc = #block_doc]
                 #[allow(dead_code)]
                 pub mod #name {
                     use super::super::{#struct_ty, #block_ty_ident};
@@ -137,6 +139,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
+    let addr_mod_doc = format!("Table addresses of the fields in `{struct_ty}`.");
     let dispatch_calls: Vec<TokenStream2> = block_idents
         .iter()
         .zip(&base_exprs)
@@ -156,9 +159,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     Ok(quote! {
         impl #struct_ty {
+            /// Address of the section's first byte.
             pub const BASE: u16 = #base;
+            /// Size of the section in bytes.
             pub const SECTION_SIZE: u16 = #size;
 
+            #[doc(hidden)]
             pub const CT_WRITABLE_ABS: [(u16, u16); #n_writable] = {
                 let mut out = [(0u16, 0u16); #n_writable];
                 let mut __n = 0;
@@ -166,6 +172,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 out
             };
 
+            #[doc(hidden)]
             pub const CT_CMP_RULES_ABS: [::control_table::rules::CmpRule; #n_cmp] = {
                 let mut out = [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
                 let mut __n = 0;
@@ -173,6 +180,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 out
             };
 
+            #[doc(hidden)]
             pub const CT_ALLOWED_RULES_ABS: [::control_table::rules::AllowedRule; #n_allowed] = {
                 let mut out =
                     [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
@@ -181,6 +189,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 out
             };
 
+            #[doc(hidden)]
             pub const CT_FIELDS_ABS: [::control_table::descriptor::FieldDesc; #n_fields] = {
                 let mut out = [::control_table::descriptor::FieldDesc::EMPTY; #n_fields];
                 let mut __n = 0;
@@ -192,12 +201,15 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         #[allow(clippy::new_without_default)]
         impl #struct_ty {
+            /// Returns the section with every block at its starting value.
             pub const fn new() -> Self {
                 Self { #(#new_inits),* }
             }
         }
 
         impl #struct_ty {
+            /// Calls the hook of every hooked field that overlaps
+            /// `[abs_addr, abs_addr + len)`.
             pub fn dispatch_events<H>(
                 &self,
                 #dispatch_args,
@@ -206,6 +218,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         }
 
+        #[doc = #addr_mod_doc]
         pub mod addr {
             #(#addr_mods)*
         }

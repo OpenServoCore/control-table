@@ -37,6 +37,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         quote! {
             #[allow(clippy::new_without_default)]
             impl #enum_ty {
+                /// Returns the `#[default]` variant, or the first variant.
                 pub const fn new() -> Self {
                     Self::#v
                 }
@@ -46,6 +47,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     Ok(quote! {
         impl #enum_ty {
+            /// The discriminant of every variant, in declaration order.
             pub const ALLOWED: &'static [u8] = &[
                 #(Self::#variant_idents as u8),*
             ];

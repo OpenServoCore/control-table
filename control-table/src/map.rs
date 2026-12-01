@@ -2,43 +2,70 @@ use crate::Error;
 use crate::rules;
 use crate::stage::StagedWrites;
 
-/// Compile-time description of a flat register map. Implemented by the Table
-/// derive; hand-implemented in tests.
+// Hand-implemented in this crate's tests; the Table derive implements it for
+// the generated cell.
+/// The layout of a register map. That is its size, which bytes the host may
+/// write, its sections and its rules.
+///
+/// The [`Table`](crate::Table) derive implements this for the generated
+/// `<Table>Cell`, and every `RegisterMap` gets the byte methods of
+/// [`RegisterFile`]. Use it to read the layout, for example
+/// `<RegsCell as RegisterMap>::SIZE`. You do not implement it yourself.
 ///
 /// # Safety
-/// `base` must return a valid, non-null, aligned pointer to `SIZE` bytes that
-/// stays valid for the lifetime of `&self`; callers uphold a single-writer
-/// contract like `RegionStorageRaw`.
+///
+/// This is a safe trait, but [`RegisterFile`] trusts it. An implementation
+/// must return from [`base`](Self::base) a non-null pointer to `SIZE` bytes
+/// that stay valid for as long as `&self`, and its constants must describe
+/// those bytes. Callers of the byte methods keep the rules in
+/// [Concurrency and safety](crate#concurrency-and-safety).
 pub trait RegisterMap {
+    /// Size of the register map in bytes.
     const SIZE: usize;
-    /// Writable-byte bitmask, bit `i % 32` of word `i / 32` set = byte `i`
-    /// host-writable. `len == SIZE.div_ceil(32)`.
+    /// Which bytes the host may write, one bit per byte. Bit `i % 32` of word
+    /// `i / 32` is set when byte `i` is writable. The length is
+    /// `SIZE.div_ceil(32)`.
     const WRITABLE: &'static [u32];
-    /// Sorted by `base`, non-overlapping.
+    /// The table's sections, sorted by base address, not overlapping.
     const SECTIONS: &'static [SectionMeta];
-    /// Every compare rule, address-ordered (table-absolute addresses).
+    // Every compare rule, address-ordered (table-absolute addresses).
+    #[doc(hidden)]
     const CMP_RULES: &'static [rules::CmpRule] = &[];
-    /// Every enum/bool rule, address-ordered.
+    // Every enum/bool rule, address-ordered.
+    #[doc(hidden)]
     const ALLOWED_RULES: &'static [rules::AllowedRule] = &[];
-    /// Per [`RULE_CHUNK`] bytes, the first `CMP_RULES` index a write starting
-    /// there can overlap ([`cmp_from`]). Empty scans from the first rule.
+    // Per `RULE_CHUNK` bytes, the first `CMP_RULES` index a write starting
+    // there can overlap (`cmp_from`). Empty scans from the first rule.
+    #[doc(hidden)]
     const CMP_FROM: &'static [u8] = &[];
-    /// As `CMP_FROM`, into `ALLOWED_RULES` ([`allowed_from`]).
+    // As `CMP_FROM`, into `ALLOWED_RULES` (`allowed_from`).
+    #[doc(hidden)]
     const ALLOWED_FROM: &'static [u8] = &[];
+    /// Pointer to byte 0 of the register map.
+    ///
+    /// Prefer [`RegisterFile::read`] and the typed access of
+    /// [`RegionStorage`](crate::RegionStorage). Dereferencing this pointer is
+    /// `unsafe`, and the rules in
+    /// [Concurrency and safety](crate#concurrency-and-safety) apply.
     fn base(&self) -> *mut u8;
 }
 
+/// Where one section sits in the register map. See [`RegisterMap::SECTIONS`].
 pub struct SectionMeta {
+    /// Address of the section's first byte.
     pub base: u16,
+    /// Size of the section in bytes, from `#[ct_section(size = ...)]`.
     pub size: u16,
 }
 
-/// Bytes of map per `*_FROM` entry.
+// Bytes of map per `*_FROM` entry.
+#[doc(hidden)]
 pub const RULE_CHUNK: usize = 32;
 
-/// A map's `CMP_FROM`: entry `k` is the first rule that ends past byte
-/// `k * RULE_CHUNK`, so no earlier rule can overlap a write starting in chunk
-/// `k`. Const-evaluated by the Table derive.
+// A map's `CMP_FROM`: entry `k` is the first rule that ends past byte
+// `k * RULE_CHUNK`, so no earlier rule can overlap a write starting in chunk
+// `k`. Const-evaluated by the Table derive's generated code.
+#[doc(hidden)]
 pub const fn cmp_from<const N: usize>(rules: &[rules::CmpRule]) -> [u8; N] {
     assert!(rules.len() <= u8::MAX as usize, "rule index must fit a u8");
     let mut i = 1;
@@ -62,7 +89,9 @@ pub const fn cmp_from<const N: usize>(rules: &[rules::CmpRule]) -> [u8; N] {
     out
 }
 
-/// [`cmp_from`] for the one-byte enum/bool rules.
+// `cmp_from` for the one-byte enum/bool rules; used by the Table derive's
+// generated code.
+#[doc(hidden)]
 pub const fn allowed_from<const N: usize>(rules: &[rules::AllowedRule]) -> [u8; N] {
     assert!(rules.len() <= u8::MAX as usize, "rule index must fit a u8");
     let mut i = 1;
@@ -86,10 +115,12 @@ pub const fn allowed_from<const N: usize>(rules: &[rules::AllowedRule]) -> [u8; 
     out
 }
 
-/// Run `allowed` on every enum/bool rule, then `cmp` on every compare rule,
-/// that overlaps `[lo, hi)`, each in address order; the first error stops
-/// the walk. Each walk starts at its `*_FROM` entry for `lo` and stops at
-/// the first rule past `hi`.
+// Run `allowed` on every enum/bool rule, then `cmp` on every compare rule,
+// that overlaps `[lo, hi)`, each in address order; the first error stops
+// the walk. Each walk starts at its `*_FROM` entry for `lo` and stops at
+// the first rule past `hi`. The write check's rule walk, public for tests
+// that pin a derived table's rule set.
+#[doc(hidden)]
 #[inline(always)]
 pub fn for_each_rule<M: RegisterMap + ?Sized>(
     lo: usize,
@@ -119,11 +150,17 @@ pub fn for_each_rule<M: RegisterMap + ?Sized>(
     Ok(())
 }
 
-/// Live base pointer + size plus one pending overlay, so a check sees the value
-/// about to be committed on top of live storage. The overlay is up to two
-/// contiguous ranges, `o2` logically following `o1` at `overlay_addr + o1.len()`,
-/// because a write read out of a ring buffer arrives as head + tail when it
-/// wraps at the ring seam (`o2` empty otherwise).
+// Live base pointer + size plus one pending overlay, so a check sees the value
+// about to be committed on top of live storage. The overlay is up to two
+// contiguous ranges, `o2` logically following `o1` at `overlay_addr + o1.len()`,
+// because a write read out of a ring buffer arrives as head + tail when it
+// wraps at the ring seam (`o2` empty otherwise). What the rule bodies in
+// `rules` read through; public for the derive's generated code and for tests.
+//
+// `new` / `new_split` are safe but `read_fixed` dereferences `base`: the
+// caller must pass a pointer to `size` valid bytes that outlive the view and
+// keep the crate's single-writer contract for those shared reads.
+#[doc(hidden)]
 pub struct View<'a> {
     base: *const u8,
     size: usize,
@@ -133,21 +170,14 @@ pub struct View<'a> {
 }
 
 impl<'a> View<'a> {
-    /// Build a view over `[base, base+size)` with one pending overlay of
-    /// `overlay` bytes starting at `overlay_addr`.
-    ///
-    /// # Safety
-    /// `base` must point to `size` valid bytes that outlive the view; the caller
-    /// upholds `RegisterMap`'s single-writer contract for shared reads.
+    // A view over `[base, base+size)` with one pending overlay of `overlay`
+    // bytes starting at `overlay_addr`. Contract: see the struct comment.
     pub fn new(base: *const u8, size: usize, overlay_addr: u16, overlay: &'a [u8]) -> View<'a> {
         View::new_split(base, size, overlay_addr, overlay, &[])
     }
 
-    /// As [`View::new`] but with the overlay split across the ring seam: `o1`
-    /// starts at `overlay_addr`, `o2` continues at `overlay_addr + o1.len()`.
-    ///
-    /// # Safety
-    /// Same contract as [`View::new`].
+    // As `new` but with the overlay split across the ring seam: `o1` starts at
+    // `overlay_addr`, `o2` continues at `overlay_addr + o1.len()`.
     pub fn new_split(
         base: *const u8,
         size: usize,
@@ -164,20 +194,20 @@ impl<'a> View<'a> {
         }
     }
 
-    /// Load `[addr, addr+len)` (`len <= 4`) into a `[u8; 4]` as little-endian
-    /// bytes, taking each byte from the pending overlay where it lands inside
-    /// `[overlay_addr, overlay_addr+o1.len()+o2.len())` and from live storage
-    /// otherwise. Returns `OutOfRange` when `[addr, addr+len)` leaves the map.
-    /// Bounds-checked once up front; the per-byte picks then need no further
-    /// checks. Bytes past `len` in the returned array are zero.
-    ///
-    /// Rule reads are almost always fully outside the overlay (a compare's
-    /// RHS register) or fully inside `o1` (the field being written) - those
-    /// take straight byte loads; the per-byte pick pays only on seam splits
-    /// and overlay-edge straddles (on flash-resident code the pick chain made
-    /// this the write path's hottest function). Outlined: inlining at the
-    /// (deduped) rule-body sites gained no speed for more code - the cost is
-    /// the loads, not the call.
+    // Load `[addr, addr+len)` (`len <= 4`) into a `[u8; 4]` as little-endian
+    // bytes, taking each byte from the pending overlay where it falls inside
+    // `[overlay_addr, overlay_addr+o1.len()+o2.len())` and from live storage
+    // otherwise. Returns `OutOfRange` when `[addr, addr+len)` leaves the map.
+    // Bounds-checked once up front; the per-byte picks then need no further
+    // checks. Bytes past `len` in the returned array are zero.
+    //
+    // Rule reads are almost always fully outside the overlay (a compare's
+    // RHS register) or fully inside `o1` (the field being written) - those
+    // take straight byte loads; the per-byte pick pays only on seam splits
+    // and overlay-edge straddles (on flash-resident code the pick chain made
+    // this the write path's hottest function). Outlined: inlining at the
+    // (deduped) rule-body sites gained no speed for more code - the cost is
+    // the loads, not the call.
     #[inline(never)]
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub fn read_fixed(&self, addr: u16, len: usize) -> Result<[u8; 4], Error> {
@@ -417,9 +447,29 @@ fn copy_run(dst: usize, src: &[u8], store: &mut impl FnMut(usize, [u8; 4], usize
     }
 }
 
-/// Extension surface over a `RegisterMap`: memory-like `read`/`write` plus the
-/// staged write flow. Blanket-implemented for every map.
+/// Read and write a register map by address and length, the way a host does.
+///
+/// Every [`RegisterMap`] implements this, so the generated `<Table>Cell` has
+/// these methods. Bring the trait into scope with
+/// `use control_table::RegisterFile;`.
+///
+/// The writing methods check the bytes before they store anything. See
+/// [Reading and writing bytes](crate#reading-and-writing-bytes) for the
+/// checks and their order, and
+/// [Concurrency and safety](crate#concurrency-and-safety) for the rules every
+/// caller keeps.
 pub trait RegisterFile: RegisterMap {
+    /// Returns the `len` bytes of the register map at `addr`.
+    ///
+    /// Any byte can be read, read-only and skipped ones included. A `len` of
+    /// 0 returns an empty slice.
+    ///
+    /// The slice borrows the live table. Do not keep it while a write can
+    /// happen (see [Concurrency and safety](crate#concurrency-and-safety)).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfRange`] when `addr + len` is past the end of the map.
     fn read(&self, addr: u16, len: u16) -> Result<&[u8], Error> {
         let hi = addr as u32 + len as u32;
         if hi > Self::SIZE as u32 {
@@ -436,27 +486,61 @@ pub trait RegisterFile: RegisterMap {
         Ok(slice)
     }
 
+    /// Checks `src`, then stores it at `addr`.
+    ///
+    /// On an error nothing is stored. An empty `src` stores nothing and
+    /// returns `Ok`, whatever the address. Each naturally aligned field of up
+    /// to 4 bytes is stored with one store, so a reader that interrupts the
+    /// write sees it all old or all new.
+    ///
+    /// # Errors
+    ///
+    /// - [`Error::OutOfRange`] when the span goes past the end of the map.
+    /// - [`Error::AccessError`] when the span touches a byte that is not
+    ///   writable.
+    /// - [`Error::ValidationError`] when a rule on a field the span covers
+    ///   refuses the new value.
     fn write(&self, addr: u16, src: &[u8]) -> Result<(), Error> {
         self.write_split(addr, src, &[])
     }
 
-    /// As [`write`](RegisterFile::write) but with the source split across the
-    /// ring seam: `head` at `addr`, `tail` continuing after it.
+    /// Like [`write`](RegisterFile::write), with the source in two pieces.
+    ///
+    /// `head` goes at `addr` and `tail` right after it. Use it when the bytes
+    /// come out of a ring buffer and wrap around its end. Pass an empty
+    /// `tail` otherwise.
     fn write_split(&self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
         self.check_split(addr, head, tail)?;
         self.store_split(addr, head, tail);
         Ok(())
     }
 
-    /// The checks of [`write_split`](RegisterFile::write_split) alone: bounds,
-    /// writable mask and rules, the source standing in for the live bytes.
+    /// Runs the checks of [`write_split`](RegisterFile::write_split) without
+    /// storing anything.
+    ///
+    /// The rules see `head` and `tail` in place of the live bytes they would
+    /// replace. Pair it with [`store_split`](RegisterFile::store_split) when
+    /// you need to act between the check and the store.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`write`](RegisterFile::write).
     fn check_split(&self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
         validate(self, addr, head, tail)
     }
 
-    /// The store of [`write_split`](RegisterFile::write_split) alone, for
-    /// bytes [`check_split`](RegisterFile::check_split) passed. A span past the
-    /// map is dropped.
+    /// Stores `head` then `tail` at `addr` without any check.
+    ///
+    /// This is the store half of [`write_split`](RegisterFile::write_split).
+    /// A span that goes past the end of the map is dropped and nothing is
+    /// stored.
+    ///
+    /// Pass it only bytes that just passed
+    /// [`check_split`](RegisterFile::check_split) at the same address. It
+    /// skips the access check and the rules, so it can put a byte in a `bool`
+    /// or enum field that is not one of the field's values. Reading that
+    /// field through [`RegionStorage::with`](crate::RegionStorage::with) is
+    /// then undefined behavior, even though this method is safe.
     fn store_split(&self, addr: u16, head: &[u8], tail: &[u8]) {
         if addr as usize + head.len() + tail.len() > Self::SIZE {
             return;
@@ -466,12 +550,26 @@ pub trait RegisterFile: RegisterMap {
         unsafe { store_units(self.base().add(addr as usize), head, tail) }
     }
 
+    /// Checks `src` like [`write`](RegisterFile::write), then adds it to
+    /// `staged` instead of storing it.
+    ///
+    /// The check sees the live table with `src` on top. It does not see
+    /// writes already in `staged`. Call
+    /// [`commit_staged`](RegisterFile::commit_staged) to store them. See
+    /// [Staged writes](crate#staged-writes).
+    ///
+    /// # Errors
+    ///
+    /// The errors of [`write`](RegisterFile::write), and
+    /// [`Error::StagingFull`] when `staged` has no room. On an error nothing
+    /// is staged.
     fn stage(&self, addr: u16, src: &[u8], staged: &mut StagedWrites) -> Result<(), Error> {
         self.stage_split(addr, src, &[], staged)
     }
 
-    /// As [`stage`](RegisterFile::stage) but with the source split across the
-    /// ring seam.
+    /// Like [`stage`](RegisterFile::stage), with the source in two pieces.
+    ///
+    /// `head` and `tail` become one staged write at `addr`.
     fn stage_split(
         &self,
         addr: u16,
@@ -483,7 +581,13 @@ pub trait RegisterFile: RegisterMap {
         staged.push_split(addr, head, tail)
     }
 
-    /// Store every staged entry, oldest first, then empty the buffer.
+    /// Stores every staged write, oldest first, then empties `staged`.
+    ///
+    /// Where two staged writes cover the same byte, the later one wins. The
+    /// bytes are not checked again, so commit only writes staged with
+    /// [`stage`](RegisterFile::stage) on this same table. Bytes added with
+    /// [`StagedWrites::push`] were never checked (see
+    /// [Concurrency and safety](crate#concurrency-and-safety)).
     fn commit_staged(&self, staged: &mut StagedWrites) {
         for (addr, data) in staged.iter_all() {
             self.store_split(addr, data, &[]);

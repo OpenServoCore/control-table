@@ -1,11 +1,11 @@
-//! Shared field-rule bodies. The Block derive emits one call per rule instead
-//! of expanding the load/widen/compare sequence at every field site - the
-//! per-site cost is a handful of argument moves, and exactly one compare body
-//! exists no matter how many rules or shapes the table grows (width, sign,
-//! abs, and op arrive packed in a const-folded [`spec`] word; the runtime
-//! dispatch is a couple of compares on the write path). Widening and
-//! saturating-abs semantics are pinned here (carried over from the deleted
-//! rule interpreter) and unit-tested directly instead of per generated copy.
+// Shared field-rule bodies. The Block derive emits one call per rule instead
+// of expanding the load/widen/compare sequence at every field site - the
+// per-site cost is a handful of argument moves, and exactly one compare body
+// exists no matter how many rules or shapes the table grows (width, sign,
+// abs, and op arrive packed in a const-folded [`spec`] word; the runtime
+// dispatch is a couple of compares on the write path). Widening and
+// saturating-abs semantics are pinned here (carried over from the deleted
+// rule interpreter) and unit-tested directly instead of per generated copy.
 
 use crate::map::View;
 use crate::{Error, ValidationKind};
@@ -16,33 +16,33 @@ pub const OP_GT: u8 = 2;
 pub const OP_GE: u8 = 3;
 pub const OP_EQ: u8 = 4;
 pub const OP_NE: u8 = 5;
-/// Bitfield ops: `bits` = value is a subset of the rhs mask, `max_ones` =
-/// popcount cap. Both compare raw field bits (sign/abs never apply).
+// Bitfield ops: `bits` = value is a subset of the rhs mask, `max_ones` =
+// popcount cap. Both compare raw field bits (sign/abs never apply).
 pub const OP_BITS: u8 = 6;
 pub const OP_MAX_ONES: u8 = 7;
-/// Two-sided `lo <= value <= hi` in one rule: one field load where a `ge` +
-/// `le` pair pays two. Bounds packed by [`within`].
+// Two-sided `lo <= value <= hi` in one rule: one field load where a `ge` +
+// `le` pair pays two. Bounds packed by [`within`].
 pub const OP_IN: u8 = 8;
 
-/// Field width in bytes, spec bits [2:0]: 1, 2 or 4.
+// Field width in bytes, spec bits [2:0]: 1, 2 or 4.
 pub const SPEC_WIDTH: u16 = 0x7;
-/// Off-pair bit in a spec word: the rule also passes while the field and
-/// its partner, the other half of the `2 x width`-aligned pair
-/// (`addr ^ width`), both read 0, a pair whose all-zero value means off.
+// Off-pair bit in a spec word: the rule also passes while the field and
+// its partner, the other half of the `2 x width`-aligned pair
+// (`addr ^ width`), both read 0, a pair whose all-zero value means off.
 pub const SPEC_OFF_PAIR: u16 = 1 << 3;
 const SPEC_SIGNED: u16 = 1 << 4;
 const SPEC_ABS: u16 = 1 << 5;
 
-/// Rhs flavor bit in a spec word: set = `val` names another register.
+// Rhs flavor bit in a spec word: set = `val` names another register.
 pub const SPEC_RHS_REG: u16 = 1 << 6; // must not collide: width [2:0], off pair 3, signed 4, abs 5, op [15:8]
-/// As [`SPEC_RHS_REG`] for an [`OP_IN`] rule's `hi` bound (`lo` takes
-/// `SPEC_RHS_REG`).
+// As [`SPEC_RHS_REG`] for an [`OP_IN`] rule's `hi` bound (`lo` takes
+// `SPEC_RHS_REG`).
 pub const SPEC_HI_REG: u16 = 1 << 7;
 
-/// One compare rule as flash data: `addr` is table-absolute after section
-/// concat, `spec` is `spec(..)` (possibly | SPEC_RHS_REG), `val` is the
-/// immediate's i32 bits or the RHS register's table-absolute address
-/// ([`within`] for `OP_IN`).
+// One compare rule as flash data: `addr` is table-absolute after section
+// concat, `spec` is `spec(..)` (possibly | SPEC_RHS_REG), `val` is the
+// immediate's i32 bits or the RHS register's table-absolute address
+// ([`within`] for `OP_IN`).
 #[derive(Copy, Clone)]
 pub struct CmpRule {
     pub addr: u16,
@@ -51,21 +51,21 @@ pub struct CmpRule {
 }
 
 impl CmpRule {
-    /// One past the field's last byte.
+    // One past the field's last byte.
     pub const fn end(&self) -> usize {
         self.addr as usize + (self.spec & SPEC_WIDTH) as usize
     }
 }
 
-/// One enum/bool rule as flash data (field width is always 1).
+// One enum/bool rule as flash data (field width is always 1).
 #[derive(Copy, Clone)]
 pub struct AllowedRule {
     pub addr: u16,
     pub allowed: &'static [u8],
 }
 
-/// Pack a compare rule's shape into one word: width in bits [2:0], signed at
-/// bit 4, abs at bit 5, op in bits [15:8]. Const-folded at every call site.
+// Pack a compare rule's shape into one word: width in bits [2:0], signed at
+// bit 4, abs at bit 5, op in bits [15:8]. Const-folded at every call site.
 pub const fn spec(width: u8, signed: bool, abs: bool, op: u8) -> u16 {
     width as u16
         | if signed { SPEC_SIGNED } else { 0 }
@@ -73,8 +73,8 @@ pub const fn spec(width: u8, signed: bool, abs: bool, op: u8) -> u16 {
         | (op as u16) << 8
 }
 
-/// `OP_IN`'s `val`: `lo` in bits [15:0], `hi` in [31:16], each an immediate
-/// or a register address. A bound outside i16 fails the build.
+// `OP_IN`'s `val`: `lo` in bits [15:0], `hi` in [31:16], each an immediate
+// or a register address. A bound outside i16 fails the build.
 pub const fn within(lo: i32, hi: i32) -> u32 {
     assert!(
         lo as i16 as i32 == lo && hi as i16 as i32 == hi,
@@ -83,7 +83,7 @@ pub const fn within(lo: i32, hi: i32) -> u32 {
     lo as u16 as u32 | (hi as u32) << 16
 }
 
-/// Enum/bool rule: the candidate byte must be one of `allowed`.
+// Enum/bool rule: the candidate byte must be one of `allowed`.
 #[inline(never)]
 #[cfg_attr(feature = "fn-align", rustc_align(4))]
 pub fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<(), Error> {
@@ -95,14 +95,14 @@ pub fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<(), Error
     }
 }
 
-/// Bits above a `width`-byte value in an i32: the shift that sign-extends
-/// it, and `i32::MAX >> width_shift` is the width's positive max.
+// Bits above a `width`-byte value in an i32: the shift that sign-extends
+// it, and `i32::MAX >> width_shift` is the width's positive max.
 const fn width_shift(width: u8) -> u32 {
     32u32.wrapping_sub(8 * width as u32)
 }
 
-/// Load `[addr, addr+width)` widened to `i32` with per-width sign extension.
-/// `read_fixed` zero-pads past `width`, so only signed loads shift.
+// Load `[addr, addr+width)` widened to `i32` with per-width sign extension.
+// `read_fixed` zero-pads past `width`, so only signed loads shift.
 fn widen(view: &View, addr: u16, width: u8, signed: bool) -> Result<i32, Error> {
     let x = u32::from_le_bytes(view.read_fixed(addr, width as usize)?);
     let sh = width_shift(width);
@@ -113,8 +113,8 @@ fn widen(view: &View, addr: u16, width: u8, signed: bool) -> Result<i32, Error> 
     })
 }
 
-/// A register RHS `v` widened like the field (SAME width + signedness,
-/// pinned), else the immediate `v`.
+// A register RHS `v` widened like the field (SAME width + signedness,
+// pinned), else the immediate `v`.
 #[inline(always)]
 fn rhs(view: &View, v: i32, reg: bool, width: u8, signed: bool) -> Result<i32, Error> {
     if reg {
@@ -124,9 +124,9 @@ fn rhs(view: &View, v: i32, reg: bool, width: u8, signed: bool) -> Result<i32, E
     }
 }
 
-/// Compare rule `field op val`; `spec` comes from [`spec`]. With abs (never
-/// on `OP_IN`), both sides take a saturating absolute value clamped to the
-/// field width's positive max.
+// Compare rule `field op val`; `spec` comes from [`spec`]. With abs (never
+// on `OP_IN`), both sides take a saturating absolute value clamped to the
+// field width's positive max.
 #[inline(never)]
 #[cfg_attr(feature = "fn-align", rustc_align(4))]
 pub fn check_cmp(view: &View, addr: u16, spec: u16, val: u32) -> Result<(), Error> {
