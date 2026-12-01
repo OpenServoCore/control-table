@@ -276,29 +276,6 @@ pub trait RegisterFile: RegisterMap {
         Ok(())
     }
 
-    /// Stores `src` at `addr` as the firmware does, without the host's
-    /// checks. It is the byte form of the cell's `set`.
-    ///
-    /// The host's [`write`](RegisterFile::write) refuses a read-only byte and
-    /// runs the compare rules. This does neither, so the firmware can fill
-    /// read-only fields and restore saved values with it. It still runs
-    /// [`check_values`](RegisterFile::check_values) first, so it cannot put a
-    /// byte that is not one of its values into a `bool` or enum field. Each
-    /// field is stored whole, like `write` stores. An empty `src` stores
-    /// nothing.
-    ///
-    /// # Errors
-    ///
-    /// The errors of [`check_values`](RegisterFile::check_values). On an
-    /// error nothing is stored.
-    fn set_bytes(&self, addr: u16, src: &[u8]) -> Result<(), Error> {
-        Self::check_values(addr, src)?;
-        // SAFETY: `check_values` put the span inside the map and kept every
-        // `bool` and enum byte valid.
-        unsafe { store_fields(self.base(), Self::UNIT_START, addr as usize, src, &[]) };
-        Ok(())
-    }
-
     /// Checks `src` like [`write`](RegisterFile::write), then adds it to
     /// `staged` instead of storing it.
     ///
