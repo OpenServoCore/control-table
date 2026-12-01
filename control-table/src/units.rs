@@ -21,7 +21,6 @@ use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 /// # Safety
 /// `dst` must be valid for `head.len() + tail.len()` byte writes.
 #[inline(never)]
-#[cfg_attr(feature = "fn-align", rustc_align(4))]
 pub(crate) unsafe fn store_units(dst: *mut u8, head: &[u8], tail: &[u8]) {
     if !tail.is_empty() {
         // SAFETY: forwarded.
@@ -52,7 +51,6 @@ pub(crate) unsafe fn store_units(dst: *mut u8, head: &[u8], tail: &[u8]) {
 /// As [`store_units`].
 #[cold]
 #[inline(never)]
-#[cfg_attr(feature = "fn-align", rustc_align(4))]
 unsafe fn store_seam(dst: *mut u8, head: &[u8], tail: &[u8]) {
     let mut word = [0u8; 4];
     let (pre, n, post) = seam_split(dst as usize, head, tail, &mut word);
@@ -306,7 +304,6 @@ unsafe fn merge_unit(p: *mut u8, w: usize, skip: usize, n: usize, src: &[u8]) ->
 /// # Safety
 /// `lo + src.len() <= SIZE` of the map `base` and `units` come from.
 #[inline(never)]
-#[cfg_attr(feature = "fn-align", rustc_align(4))]
 unsafe fn store_run(base: *mut u8, units: &[u32], lo: usize, src: &[u8]) {
     let mut rest = src;
     plan_run(units, lo, src.len(), |u, w, skip, n| {
@@ -366,7 +363,6 @@ pub(crate) unsafe fn store_fields(
 /// # Safety
 /// `lo + dst.len() <= SIZE` of the map `base` and `units` come from.
 #[inline(never)]
-#[cfg_attr(feature = "fn-align", rustc_align(4))]
 pub(crate) unsafe fn read_fields(base: *mut u8, units: &[u32], lo: usize, dst: &mut [u8]) {
     let len = dst.len();
     let mut rest = dst;

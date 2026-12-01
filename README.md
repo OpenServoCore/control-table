@@ -198,13 +198,12 @@ cargo run --example export --features host
 - `defmt` derives `defmt::Format` for the error types.
 - `bitflags` adds the `Flags` derive, which makes a `bitflags` type a table field.
 - `host` adds the `control_table::host` module, which exports descriptors to JSON, reads them back and codes field values. It needs `std` and brings in `serde` and `serde_json`.
-- `fn-align` (nightly) pins the hot read and write paths to 4-byte function alignment. It is for chips where the time to fetch a function depends on where it starts.
 
 No feature is on by default.
 
 ## Status
 
-This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui`, `tests/ui_safe` and `tests/ui_flags` quote the compiler's wording, so they are kept in step with the current stable release. Run them with `cargo test --features bitflags`, with the `rust-src` component installed. When a new release rewords an error, `TRYBUILD=overwrite cargo test --features bitflags` writes the fixtures again.
+This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. The compile-error fixtures in `tests/ui`, `tests/ui_safe` and `tests/ui_flags` quote the compiler's wording, so they are kept in step with the current stable release. Run them with `cargo test --features bitflags`, with the `rust-src` component installed. When a new release rewords an error, `TRYBUILD=overwrite cargo test --features bitflags` writes the fixtures again.
 
 ## License
 

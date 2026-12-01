@@ -69,23 +69,6 @@ jobs:
           cargo +1.92 build --workspace
           cargo +1.92 build --workspace --features control-table/host
 
-  nightly:
-    name: nightly, all features
-    runs-on: ubuntu-latest
-    env:
-      FEATURES: control-table/fn-align,control-table/defmt,control-table/bitflags,control-table/host
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust (nightly + clippy)
-        uses: dtolnay/rust-toolchain@nightly
-        with:
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
-      - name: cargo clippy
-        run: cargo +nightly clippy --workspace --tests --features "$FEATURES" -- -D warnings
-      - name: cargo test
-        run: cargo +nightly test --workspace --features "$FEATURES" -- --skip compile_fail
-
   # The shared cell's claim is about data races, which only Miri sees: the
   # thread tests pass natively with plain loads too.
   miri:
