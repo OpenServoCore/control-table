@@ -104,15 +104,17 @@ The host's writes run these checks. The firmware's own `set` does not, so the fi
 
 ## Flags and bit fields
 
-With the `bitflags` feature on, a type from the [bitflags](https://crates.io/crates/bitflags) crate can be a field. Put `Flags` in the derive list inside `bitflags!`:
+With the `bitflags` feature on, a type from the [bitflags](https://crates.io/crates/bitflags) crate can be a field. Declare a struct that holds one integer, derive `Flags` on it, and give it its flags with `bitflags! { impl ... }`:
 
 ```rust
 use bitflags::bitflags;
 use control_table::{Block, Flags};
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Fault(u8);
+
 bitflags! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Fault: u8 {
+    impl Fault: u8 {
         const OVER_CURRENT = 1 << 0;
         const OVER_TEMP = 1 << 1;
         const STALL = 1 << 2;

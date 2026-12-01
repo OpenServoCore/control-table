@@ -14,5 +14,5 @@ help: the trait `control_table::__private::TypeRules` is not implemented for `Fa
 11 | |     }
 12 | | }
    | |_^
-   = note: Add `#[derive(Enum)]` to a `#[repr(u8)]` enum, or add `#[derive(Flags)]` to the derive list inside its `bitflags!` block (feature `bitflags`).
+   = note: Add `#[derive(Enum)]` to a `#[repr(u8)]` enum, or `#[derive(Flags)]` to a struct that holds the bits of a `bitflags` type (feature `bitflags`).
    = note: this error originates in the macro `$crate::__declare_public_bitflags` which comes from the expansion of the macro `bitflags::bitflags` (in Nightly builds, run with -Z macro-backtrace for more info)

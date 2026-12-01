@@ -13,9 +13,11 @@ pub enum Mode {
     Run = 3,
 }
 
+#[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+pub struct Fault(u16);
+
 bitflags::bitflags! {
-    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
-    pub struct Fault: u16 {
+    impl Fault: u16 {
         const OVER_CURRENT = 1 << 0;
         const STALL = 1 << 2;
         const MOTOR = Self::OVER_CURRENT.bits() | Self::STALL.bits();

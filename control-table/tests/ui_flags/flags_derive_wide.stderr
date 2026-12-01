@@ -1,5 +1,5 @@
-error[E0080]: evaluation panicked: A `Flags` type must be 1, 2 or 4 bytes, the size of its bits, and aligned to its size. Give it bits of `u8`, `u16` or `u32`.
- --> tests/ui_flags/flags_derive_wide.rs:7:27
+error: `Flags` is derived on a struct that holds one integer, like `pub struct Fault(u8);`. Declare the struct outside `bitflags!` and give it its flags with `bitflags! { impl Fault: u8 { ... } }`. The integer is a `u8`, `u16`, `u32`, `i8`, `i16` or `i32`.
+ --> tests/ui_flags/flags_derive_wide.rs:8:17
   |
-7 |     #[derive(Copy, Clone, control_table::Flags)]
-  |                           ^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
+8 | pub struct Wide(u64);
+  |                 ^^^

@@ -1,4 +1,4 @@
-error: The field of a `Flags` type must be the one `bitflags!` writes, or a `u8`, `u16`, `u32`, `i8`, `i16` or `i32`. Declare the type inside `bitflags!`, or give it one of those integers.
+error: `Flags` is derived on a struct that holds one integer, like `pub struct Fault(u8);`. Declare the struct outside `bitflags!` and give it its flags with `bitflags! { impl Fault: u8 { ... } }`. The integer is a `u8`, `u16`, `u32`, `i8`, `i16` or `i32`.
   --> tests/ui_flags/flags_derive_hand_made_type.rs:14:16
    |
 14 | pub struct Odd(Inner);

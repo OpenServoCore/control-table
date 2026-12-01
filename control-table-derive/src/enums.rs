@@ -32,59 +32,34 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         variant_idents.push(&v.ident);
     }
 
-    let new_variant = default_variant.or_else(|| variant_idents.first().copied());
-    // An enum with no variants gets neither `new()` nor `TypeRules`, so it
-    // cannot be a field: a field needs a starting value.
-    let new_impl = new_variant.map(|v| {
-        quote! {
-            #[allow(clippy::new_without_default)]
-            impl #enum_ty {
-                /// Returns the `#[default]` variant, or the first variant.
-                pub const fn new() -> Self {
-                    Self::#v
-                }
-            }
-
-            // SAFETY: `ALLOWED` lists every variant of this `#[repr(u8)]`
-            // enum, as for `HasAllowed`.
-            unsafe impl ::control_table::__private::TypeRules for #enum_ty {
-                const INIT: Self = Self::#v;
-                const ALLOWED: ::core::option::Option<&'static [u8]> =
-                    ::core::option::Option::Some(<Self>::ALLOWED);
-                const MASK: ::core::option::Option<u32> = ::core::option::Option::None;
-                const KIND: ::control_table::descriptor::FieldKind =
-                    ::control_table::descriptor::FieldKind::Enum(
-                        <Self as ::control_table::HasAllowed>::VARIANTS,
-                    );
-            }
-        }
-    });
+    // A field needs a starting value: the `#[default]` variant, or the first.
+    let Some(init) = default_variant.or_else(|| variant_idents.first().copied()) else {
+        return Err(syn::Error::new(
+            input.span(),
+            "Enum derive requires at least one variant: a field needs a starting value",
+        ));
+    };
 
     Ok(quote! {
-        impl #enum_ty {
-            /// The discriminant of every variant, in declaration order.
-            pub const ALLOWED: &'static [u8] = &[
-                #(Self::#variant_idents as u8),*
-            ];
-        }
-
-        // SAFETY: `#[repr(u8)]` (checked above), and `ALLOWED` lists every
-        // variant's discriminant.
-        unsafe impl ::control_table::HasAllowed for #enum_ty {
-            const ALLOWED: &'static [u8] = <Self>::ALLOWED;
-            const VARIANTS: &'static [::control_table::descriptor::EnumVariant] = &[
-                #(::control_table::descriptor::EnumVariant {
-                    name: #variant_names,
-                    value: Self::#variant_idents as u8,
-                }),*
-            ];
-        }
-
-        // SAFETY: one byte, and the allowed rule keeps every byte a table
-        // field of this type holds a variant.
+        // SAFETY: one byte, `#[repr(u8)]` (checked above), and the allowed
+        // rule keeps every byte a table field of this type holds a variant.
         unsafe impl ::control_table::Scalar for #enum_ty {}
 
-        #new_impl
+        // SAFETY: `ALLOWED` lists the discriminant of every variant of this
+        // `#[repr(u8)]` enum, and of nothing else.
+        unsafe impl ::control_table::__private::TypeRules for #enum_ty {
+            const INIT: Self = Self::#init;
+            const ALLOWED: ::core::option::Option<&'static [u8]> =
+                ::core::option::Option::Some(&[#(Self::#variant_idents as u8),*]);
+            const MASK: ::core::option::Option<u32> = ::core::option::Option::None;
+            const KIND: ::control_table::descriptor::FieldKind =
+                ::control_table::descriptor::FieldKind::Enum(&[
+                    #(::control_table::descriptor::EnumVariant {
+                        name: #variant_names,
+                        value: Self::#variant_idents as u8,
+                    }),*
+                ]);
+        }
     })
 }
 

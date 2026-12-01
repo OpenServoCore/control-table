@@ -2,11 +2,6 @@
 
 pub use bitflags::{Flag, Flags};
 
-// The trait `bitflags!` implements to name its internal field type. The
-// derive checks a type's field against it, so a look-alike trait in the
-// user's crate cannot stand in for it.
-pub use bitflags::__private::PublicFlags;
-
 // The bits of a `width`-byte field.
 const fn width_bits(width: usize) -> u32 {
     if width >= 4 {

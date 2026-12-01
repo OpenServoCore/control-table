@@ -61,7 +61,7 @@ pub struct EnumVariant {
 /// One named flag of a [`Flags`](control_table_derive::Flags) type, its name and its bits.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct FlagDesc {
-    /// The flag's name as written in the `bitflags!` block.
+    /// The flag's name as written in `bitflags!`.
     pub name: &'static str,
     /// The flag's bits. A composite flag has more than one bit set.
     pub mask: u32,
