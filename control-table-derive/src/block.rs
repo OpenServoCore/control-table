@@ -51,6 +51,9 @@ struct FieldAttrs {
     /// (`rules::SPEC_OFF_PAIR`) both read 0.
     off_pair: bool,
     hook: Option<Path>,
+    /// `as = Type`: `get` and `set` take and return `Type` for this integer
+    /// field.
+    as_ty: Option<Type>,
 }
 
 impl Default for FieldAttrs {
@@ -62,6 +65,7 @@ impl Default for FieldAttrs {
             abs: false,
             off_pair: false,
             hook: None,
+            as_ty: None,
         }
     }
 }
@@ -95,6 +99,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let hooks_trait = parse_block_attrs(&input.attrs)?;
 
     let mut cmp_rules: Vec<TokenStream2> = Vec::new();
+    // The same rules as counts and fill statements, for a block where a field
+    // type decides how many rules it has (`TypeRules::MASK`). Such a block
+    // builds its compare rules in a const block.
+    let mut cmp_counts: Vec<TokenStream2> = Vec::new();
+    let mut cmp_fills: Vec<TokenStream2> = Vec::new();
+    let mut cmp_by_type = false;
+    let mut type_checks: Vec<TokenStream2> = Vec::new();
+    let mut repr_impls: Vec<TokenStream2> = Vec::new();
     let mut allowed_rules: Vec<TokenStream2> = Vec::new();
     let mut allowed_counts: Vec<TokenStream2> = Vec::new();
     let mut writable: Vec<TokenStream2> = Vec::new();
@@ -106,6 +118,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let mut kept_index: Vec<proc_macro2::Literal> = Vec::new();
     let mut kept_tys: Vec<&Type> = Vec::new();
     let mut kept_token_tys: Vec<TokenStream2> = Vec::new();
+    let mut kept_get_tys: Vec<TokenStream2> = Vec::new();
+    let mut kept_as: Vec<Option<Type>> = Vec::new();
     let mut units: Vec<TokenStream2> = Vec::new();
     let mut hook_bindings: Vec<HookBinding> = Vec::new();
 
@@ -132,9 +146,32 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             });
         }
 
-        let init = crate::block::default_init_for_type(ty);
+        let init = field_init_for_type(ty);
         new_inits.push(quote!(#name: #init));
         size_terms.push(quote!(::core::mem::size_of::<#ty>()));
+
+        if let Some(as_ty) = &attrs.as_ty {
+            let Some(int) = int_elem(ty) else {
+                return Err(syn::Error::new(
+                    ty.span(),
+                    "`as = Type` needs an integer field. Declare the field as a `u8`, `u16`, \
+                     `u32`, `i8`, `i16` or `i32`, or an array of one.",
+                ));
+            };
+            // `get` and `set` convert through `From`, so check both ways here,
+            // at the field, and not at every call.
+            type_checks.push(quote! {
+                const _: fn() = || {
+                    fn as_needs_from_both_ways<V, I>()
+                    where
+                        V: ::core::convert::From<I>,
+                        I: ::core::convert::From<V>,
+                    {
+                    }
+                    as_needs_from_both_ways::<#as_ty, #int>();
+                };
+            });
+        }
 
         let is_ro = matches!(attrs.access, AccessMode::Ro);
         if !attrs.compares.is_empty() && (attrs.skip || is_ro) {
@@ -169,13 +206,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         let rel_addr = quote!(::core::mem::offset_of!(#struct_ty, #name) as u16);
 
         if !is_ro {
-            if let Some(allowed) = auto_enum_allowed(ty) {
+            if let Some((allowed, count)) = auto_enum_allowed(ty) {
                 // One rule per byte: an array's elements are checked one by one.
-                allowed_counts.push(quote!(::core::mem::size_of::<#ty>()));
+                let count = count.unwrap_or_else(|| quote!(::core::mem::size_of::<#ty>()));
+                allowed_counts.push(count.clone());
                 allowed_rules.push(quote! {
                     {
                         let mut i = 0;
-                        while i < ::core::mem::size_of::<#ty>() {
+                        while i < #count {
                             out[__n] = ::control_table::rules::AllowedRule {
                                 addr: #rel_addr + i as u16,
                                 allowed: #allowed,
@@ -187,8 +225,79 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 });
             }
 
+            let user_bits = attrs
+                .compares
+                .iter()
+                .any(|(op, _)| matches!(op, CmpOp::Bits));
+            if let Some(elem) = non_primitive_elem(ty) {
+                // A flags type's mask rule, one per element. The field's own
+                // `bits` replaces it.
+                cmp_by_type = true;
+                if !user_bits {
+                    let n = quote!(match <#elem as ::control_table::TypeRules>::MASK {
+                        ::core::option::Option::Some(_) => {
+                            ::core::mem::size_of::<#ty>() / ::core::mem::size_of::<#elem>()
+                        }
+                        ::core::option::Option::None => 0,
+                    });
+                    cmp_counts.push(n.clone());
+                    cmp_fills.push(quote! {
+                        if let ::core::option::Option::Some(m) =
+                            <#elem as ::control_table::TypeRules>::MASK
+                        {
+                            let esz = ::core::mem::size_of::<#elem>();
+                            let mut i = 0;
+                            while i < #n {
+                                out[__n] = ::control_table::rules::CmpRule {
+                                    addr: #rel_addr + (i * esz) as u16,
+                                    spec: ::control_table::rules::spec(
+                                        esz as u8,
+                                        false,
+                                        false,
+                                        ::control_table::rules::OP_BITS,
+                                    ),
+                                    val: m,
+                                };
+                                __n += 1;
+                                i += 1;
+                            }
+                        }
+                    });
+                }
+            }
+
             if !attrs.compares.is_empty() {
-                let (width, signed) = cmp_width_signed(ty)?;
+                let (width, signed) = match non_primitive_scalar(ty) {
+                    Some(t) => {
+                        let only_bit_rules = attrs
+                            .compares
+                            .iter()
+                            .all(|(op, _)| matches!(op, CmpOp::Bits | CmpOp::MaxOnes));
+                        if !only_bit_rules || attrs.abs || attrs.off_pair {
+                            return Err(syn::Error::new(
+                                name.span(),
+                                "A `Flags` field takes only the `bits` and `max_ones` keys, and \
+                                 an `Enum` field takes no compare keys. Remove the other keys \
+                                 from this field.",
+                            ));
+                        }
+                        type_checks.push(quote! {
+                            const _: () = assert!(
+                                matches!(
+                                    <#t as ::control_table::TypeRules>::KIND,
+                                    ::control_table::descriptor::FieldKind::Flags(_)
+                                ),
+                                "An `Enum` field takes no compare keys. Remove `bits` and \
+                                 `max_ones` from it.",
+                            );
+                        });
+                        (quote!((::core::mem::size_of::<#t>() as u8)), false)
+                    }
+                    None => {
+                        let (w, sg) = cmp_width_signed(ty)?;
+                        (quote!(#w), sg)
+                    }
+                };
                 let abs = attrs.abs && signed;
                 for (op, expr) in &attrs.compares {
                     let op_const = op.const_tokens();
@@ -215,9 +324,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         }
                         val
                     };
-                    cmp_rules.push(quote! {
+                    let rule = quote! {
                         ::control_table::rules::CmpRule { addr: #rel_addr, spec: #spec, val: #val }
-                    });
+                    };
+                    cmp_counts.push(quote!(1));
+                    cmp_fills.push(quote! { out[__n] = #rule; __n += 1; });
+                    cmp_rules.push(rule);
                 }
             }
 
@@ -246,34 +358,82 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         // A primitive resolves in the `field` module as written; any other
         // type is named through the block so the block's imports are not
         // needed there.
-        kept_token_tys.push(if is_primitive_type(ty) {
+        // An `as` field's token is `Field<S, Type, Int>`, both named through
+        // the block too.
+        kept_token_tys.push(if attrs.as_ty.is_some() {
+            quote!(
+                <$bty as ::control_table::FieldType<#index>>::T,
+                <$bty as ::control_table::FieldRepr<#index>>::R
+            )
+        } else if is_primitive_type(ty) {
             quote!(#ty)
         } else {
             quote!(<$bty as ::control_table::FieldType<#index>>::T)
         });
+        if let Some(as_ty) = &attrs.as_ty {
+            repr_impls.push(quote! {
+                impl ::control_table::FieldRepr<#index> for #struct_ty {
+                    type R = #ty;
+                }
+            });
+            kept_get_tys.push(as_shape(ty, as_ty));
+        } else {
+            kept_get_tys.push(quote!(#ty));
+        }
         kept_index.push(index);
         kept_tys.push(ty);
+        kept_as.push(attrs.as_ty.clone());
     }
 
     let addr_docs: Vec<String> = kept_idents
         .iter()
         .map(|f| format!("Table address of `{struct_ty}::{f}`."))
         .collect();
+    let type_str = |ty: TokenStream2| {
+        ty.to_string()
+            .replace(" ;", ";")
+            .replace(" :: ", "::")
+            .replace("[ ", "[")
+            .replace(" ]", "]")
+    };
     let field_docs: Vec<String> = kept_idents
         .iter()
         .zip(&kept_tys)
-        .map(|(f, ty)| {
-            let ty = quote!(#ty)
-                .to_string()
-                .replace(" ;", ";")
-                .replace(" :: ", "::");
-            format!("Field token of `{struct_ty}::{f}`, a `{ty}`.")
+        .zip(&kept_as)
+        .map(|((f, ty), as_ty)| {
+            let ty = type_str(quote!(#ty));
+            match as_ty {
+                Some(as_ty) => {
+                    let as_ty = type_str(quote!(#as_ty));
+                    format!(
+                        "Field token of `{struct_ty}::{f}`, a `{ty}` that `get` and `set` \
+                         treat as `{as_ty}`."
+                    )
+                }
+                None => format!("Field token of `{struct_ty}::{f}`, a `{ty}`."),
+            }
         })
         .collect();
     let n_units = units.len();
     let n_writable = writable.len();
     let n_fields = field_descs.len();
-    let n_cmp = cmp_rules.len();
+    let n_cmp_expr = if cmp_by_type {
+        quote!(0 #(+ #cmp_counts)*)
+    } else {
+        let n = cmp_rules.len();
+        quote!(#n)
+    };
+    let cmp_init = if cmp_by_type {
+        quote!({
+            let mut out =
+                [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp_expr];
+            let mut __n = 0;
+            #(#cmp_fills)*
+            out
+        })
+    } else {
+        quote!([#(#cmp_rules),*])
+    };
     let n_allowed = quote!(0 #(+ #allowed_counts)*);
     let allowed_init = if allowed_rules.is_empty() {
         quote!([])
@@ -302,8 +462,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             // Block-relative rule descriptors; the Section derive rebases `addr`
             // into table-absolute form (register RHS addrs are already absolute).
             #[doc(hidden)]
-            pub const CT_CMP_RULES: [::control_table::rules::CmpRule; #n_cmp] =
-                [#(#cmp_rules),*];
+            pub const CT_CMP_RULES: [::control_table::rules::CmpRule; #n_cmp_expr] =
+                #cmp_init;
             #[doc(hidden)]
             pub const CT_ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] =
                 #allowed_init;
@@ -322,9 +482,11 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         #(
             impl ::control_table::FieldType<#kept_index> for #struct_ty {
-                type T = #kept_tys;
+                type T = #kept_get_tys;
             }
         )*
+        #(#repr_impls)*
+        #(#type_checks)*
 
         #[allow(clippy::new_without_default)]
         impl #struct_ty {
@@ -571,6 +733,9 @@ fn parse_field_attrs(attrs: &[Attribute]) -> syn::Result<FieldAttrs> {
                     }
                 };
                 Ok(())
+            } else if m.path.is_ident("as") {
+                out.as_ty = Some(m.value()?.parse()?);
+                Ok(())
             } else if m.path.is_ident("hook") {
                 let val = m.value()?;
                 out.hook = Some(val.parse()?);
@@ -607,29 +772,119 @@ fn cmp_op_for_path(path: &Path) -> Option<CmpOp> {
     })
 }
 
-/// Auto enum rule source, from an array's innermost element type: `bool` ->
-/// `BOOL_ALLOWED`; any other non-primitive path type -> `<Ty as
-/// HasAllowed>::ALLOWED`; primitives -> none.
-fn auto_enum_allowed(ty: &Type) -> Option<TokenStream2> {
-    match ty {
-        Type::Array(arr) => return auto_enum_allowed(&arr.elem),
-        // A type passed through a `macro_rules` `$t:ty` arrives grouped.
-        Type::Group(g) => return auto_enum_allowed(&g.elem),
-        Type::Paren(p) => return auto_enum_allowed(&p.elem),
-        _ => {}
-    }
-    let Type::Path(tp) = ty else { return None };
+/// Allowed-byte rule source and rule count, from an array's innermost element
+/// type: `bool` -> `BOOL_ALLOWED`, one rule per byte; any other non-primitive
+/// path type -> `<Ty as TypeRules>::ALLOWED`, one rule per byte when it is
+/// `Some` (an enum) and none when it is `None` (a flags type); primitives ->
+/// none.
+fn auto_enum_allowed(ty: &Type) -> Option<(TokenStream2, Option<TokenStream2>)> {
+    let elem = innermost(ty);
+    let Type::Path(tp) = elem else { return None };
     let path = &tp.path;
     if let Some(ident) = path.get_ident() {
         let name = ident.to_string();
         if name == "bool" {
-            return Some(quote!(::control_table::BOOL_ALLOWED));
+            return Some((quote!(::control_table::BOOL_ALLOWED), None));
         }
         if is_primitive(&name) {
             return None;
         }
     }
-    Some(quote!(<#path as ::control_table::HasAllowed>::ALLOWED))
+    let rules = quote!(<#path as ::control_table::TypeRules>);
+    Some((
+        quote!(match #rules::ALLOWED {
+            ::core::option::Option::Some(a) => a,
+            ::core::option::Option::None => &[],
+        }),
+        Some(quote!(match #rules::ALLOWED {
+            ::core::option::Option::Some(_) => ::core::mem::size_of::<#ty>(),
+            ::core::option::Option::None => 0,
+        })),
+    ))
+}
+
+/// An array's innermost element type, through `macro_rules` groups.
+fn innermost(ty: &Type) -> &Type {
+    match ty {
+        Type::Array(arr) => innermost(&arr.elem),
+        Type::Group(g) => innermost(&g.elem),
+        Type::Paren(p) => innermost(&p.elem),
+        _ => ty,
+    }
+}
+
+/// The innermost element type when it is neither a primitive nor `bool`:
+/// an `Enum` or `Flags` type, dispatched through `TypeRules`.
+fn non_primitive_elem(ty: &Type) -> Option<&Type> {
+    let elem = innermost(ty);
+    match elem {
+        Type::Path(tp) => match tp.path.get_ident() {
+            Some(i) if is_primitive(&i.to_string()) || i == "bool" => None,
+            _ => Some(elem),
+        },
+        _ => None,
+    }
+}
+
+/// As [`non_primitive_elem`], for a field that is not an array.
+fn non_primitive_scalar(ty: &Type) -> Option<&Type> {
+    match ungroup(ty) {
+        Type::Array(_) => None,
+        _ => non_primitive_elem(ty),
+    }
+}
+
+/// `ty` without the groups and parentheses a `macro_rules` `$t:ty` adds.
+fn ungroup(ty: &Type) -> &Type {
+    match ty {
+        Type::Group(g) => ungroup(&g.elem),
+        Type::Paren(p) => ungroup(&p.elem),
+        _ => ty,
+    }
+}
+
+/// The integer element type of an `as = Type` field.
+fn int_elem(ty: &Type) -> Option<&Type> {
+    let elem = innermost(ty);
+    let Type::Path(tp) = elem else { return None };
+    let i = tp.path.get_ident()?;
+    matches!(
+        i.to_string().as_str(),
+        "u8" | "u16" | "u32" | "i8" | "i16" | "i32"
+    )
+    .then_some(elem)
+}
+
+/// `as_ty` in the array shape of `ty`: `[u16; 4]` and `Gains` give
+/// `[Gains; 4]`.
+fn as_shape(ty: &Type, as_ty: &Type) -> TokenStream2 {
+    match ty {
+        Type::Array(arr) => {
+            let inner = as_shape(&arr.elem, as_ty);
+            let len = &arr.len;
+            quote!([#inner; #len])
+        }
+        Type::Group(g) => as_shape(&g.elem, as_ty),
+        _ => quote!(#as_ty),
+    }
+}
+
+/// A block field's starting value: primitives zero, arrays repeat, any other
+/// type its `TypeRules::INIT`.
+fn field_init_for_type(ty: &Type) -> TokenStream2 {
+    match ty {
+        Type::Array(arr) => {
+            let inner = field_init_for_type(&arr.elem);
+            let len = &arr.len;
+            return quote!([#inner; #len]);
+        }
+        Type::Group(g) => return field_init_for_type(&g.elem),
+        _ => {}
+    }
+    if non_primitive_elem(ty).is_some() {
+        return quote!(<#ty as ::control_table::TypeRules>::INIT);
+    }
+    default_init_for_type(ty)
 }
 
 /// The integer primitives the derive recognizes: zero-initialized in the
@@ -681,7 +936,7 @@ fn cmp_width_signed(ty: &Type) -> syn::Result<(u8, bool)> {
 /// Descriptor `kind` token for a field type, mirroring the runtime helpers:
 /// `bool` -> Bool; unsigned ints -> UInt; signed ints -> Int; floats and
 /// arrays -> Bytes (no Float kind, none exist in tables); any other path type
-/// -> `Enum(<Ty as HasAllowed>::VARIANTS)`.
+/// -> `<Ty as TypeRules>::KIND`, which is `Enum` or `Flags`.
 fn field_kind(ty: &Type) -> TokenStream2 {
     if let Type::Array(_) = ty {
         return quote!(::control_table::descriptor::FieldKind::Bytes);
@@ -705,9 +960,7 @@ fn field_kind(ty: &Type) -> TokenStream2 {
         return quote!(::control_table::descriptor::FieldKind::Bytes);
     };
     let path = &tp.path;
-    quote!(::control_table::descriptor::FieldKind::Enum(
-        <#path as ::control_table::HasAllowed>::VARIANTS
-    ))
+    quote!(<#path as ::control_table::TypeRules>::KIND)
 }
 
 /// Descriptor `(min, max)` tokens from a field's compare clauses. Only

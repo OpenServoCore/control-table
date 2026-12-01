@@ -58,6 +58,15 @@ pub struct EnumVariant {
     pub value: u8,
 }
 
+/// One named flag of a [`Flags`](control_table_derive::Flags) type, its name and its bits.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct FlagDesc {
+    /// The flag's name as written in the `bitflags!` block.
+    pub name: &'static str,
+    /// The flag's bits. A composite flag has more than one bit set.
+    pub mask: u32,
+}
+
 /// The type of value a field holds.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum FieldKind {
@@ -70,6 +79,11 @@ pub enum FieldKind {
     /// An [`Enum`](crate::Enum) type, one byte that is one of the listed
     /// variants.
     Enum(&'static [EnumVariant]),
+    /// A [`Flags`](control_table_derive::Flags) type, a set of bits as wide as the field.
+    /// The list has the type's named flags in declaration order,
+    /// aliases and composite flags included. A bit the type defines with
+    /// `const _ = ...` is accepted from the host but has no entry.
+    Flags(&'static [FlagDesc]),
     /// Raw bytes. Arrays and floats are `Bytes`.
     Bytes,
 }

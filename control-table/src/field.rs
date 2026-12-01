@@ -3,29 +3,33 @@ use core::marker::PhantomData;
 /// A field of a table, by address and type: what `get` and `set` on the
 /// generated cell take.
 ///
-/// `S` is the section that holds the field and `T` is the field's type. The
-/// Table derive generates a `field` module next to `addr`, with one token per
-/// field, like `field::config::limits::MAX_RATIO`. A token works on the cell
-/// of every table that holds section `S`.
-pub struct Field<S, T> {
+/// `S` is the section that holds the field and `T` is the type `get` returns
+/// and `set` takes. `R` is the type the table holds. It is `T` for every
+/// field except one marked `#[ct_field(as = T)]`, where `R` is the field's
+/// integer type. The Table derive generates a `field` module next to `addr`,
+/// with one token per field, like `field::config::limits::MAX_RATIO`. A token
+/// works on the cell of every table that holds section `S`.
+pub struct Field<S, T, R = T> {
     addr: u16,
-    _ty: PhantomData<fn() -> (S, T)>,
+    _ty: Types<S, T, R>,
 }
 
-impl<S, T> Clone for Field<S, T> {
+type Types<S, T, R> = PhantomData<fn() -> (S, T, R)>;
+
+impl<S, T, R> Clone for Field<S, T, R> {
     fn clone(&self) -> Self {
         *self
     }
 }
 
-impl<S, T> Copy for Field<S, T> {}
+impl<S, T, R> Copy for Field<S, T, R> {}
 
-impl<S, T> Field<S, T> {
+impl<S, T, R> Field<S, T, R> {
     /// Makes a token. Only the derives call it.
     ///
     /// # Safety
     ///
-    /// `addr` is the table address of a field of type `T` inside section `S`,
+    /// `addr` is the table address of a field of type `R` inside section `S`,
     /// in every table `S` is a [`SectionOf`].
     #[doc(hidden)]
     pub const unsafe fn new(addr: u16) -> Self {
@@ -42,15 +46,15 @@ impl<S, T> Field<S, T> {
     }
 }
 
-impl<S, T, const N: usize> Field<S, [T; N]> {
+impl<S, T, R, const N: usize> Field<S, [T; N], [R; N]> {
     /// Returns the token of element `i`, or `None` when `i >= N`.
     #[inline(always)]
-    pub const fn at(self, i: usize) -> Option<Field<S, T>> {
+    pub const fn at(self, i: usize) -> Option<Field<S, T, R>> {
         if i >= N {
             return None;
         }
         // `i < N`, so the element lies inside the field: no wrap happens.
-        let off = i.wrapping_mul(size_of::<T>()) as u16;
+        let off = i.wrapping_mul(size_of::<R>()) as u16;
         Some(Field {
             addr: self.addr.wrapping_add(off),
             _ty: PhantomData,
@@ -58,7 +62,7 @@ impl<S, T, const N: usize> Field<S, [T; N]> {
     }
 
     /// Returns the token of every element, in address order.
-    pub fn elems(self) -> impl Iterator<Item = Field<S, T>> {
+    pub fn elems(self) -> impl Iterator<Item = Field<S, T, R>> {
         (0..N).filter_map(move |i| self.at(i))
     }
 }
@@ -67,8 +71,9 @@ impl<S, T, const N: usize> Field<S, [T; N]> {
 /// store.
 ///
 /// Implemented for `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32`, `bool`, and
-/// by the [`Enum`](crate::Enum) derive. A wider type, like `u64`, is not
-/// `Scalar`, so its token does not fit `get` or `set`.
+/// by the [`Enum`](crate::Enum) and [`Flags`](control_table_derive::Flags)
+/// derives. A wider type, like `u64`, is not `Scalar`, so its token does not
+/// fit `get` or `set`.
 ///
 /// # Safety
 ///
@@ -98,8 +103,16 @@ scalar!(u8, i8, u16, i16, u32, i32, f32, bool);
 pub unsafe trait SectionOf<Table> {}
 
 // The type of a block's `I`th field, so a token in the `field` module names
-// it without the block's imports. Implemented by the Block derive.
+// it without the block's imports. Implemented by the Block derive. For an
+// `as = Type` field it is the `as` type.
 #[doc(hidden)]
 pub trait FieldType<const I: usize> {
     type T;
+}
+
+// The integer an `as = Type` field holds, the token's `R`. Implemented by the
+// Block derive for those fields only.
+#[doc(hidden)]
+pub trait FieldRepr<const I: usize> {
+    type R;
 }

@@ -25,12 +25,18 @@ jobs:
         run: cargo clippy --workspace --tests -- -D warnings
       - name: cargo clippy --features defmt
         run: cargo clippy --workspace --tests --features control-table/defmt -- -D warnings
+      - name: cargo clippy --features bitflags
+        run: cargo clippy --workspace --tests --features control-table/bitflags -- -D warnings
       - name: cargo build
         run: cargo build --workspace
-      - name: cargo test (the ui fixtures run on nightly)
-        run: cargo test --workspace -- --skip derive_compile_fail --skip safe_api_compile_fail
+      # The derive crate's doc tests turn the `bitflags` feature on for the
+      # whole workspace, so the run without it covers `control-table` alone.
+      - name: cargo test without bitflags (the ui fixtures run on nightly)
+        run: cargo test -p control-table -- --skip derive_compile_fail --skip safe_api_compile_fail
+      - name: cargo test --features bitflags
+        run: cargo test --workspace --features control-table/bitflags -- --skip derive_compile_fail --skip safe_api_compile_fail --skip flags_compile_fail
       - name: cargo doc (warnings and missing docs denied)
-        run: cargo doc --workspace --no-deps
+        run: cargo doc --workspace --no-deps --features control-table/bitflags
         env:
           RUSTDOCFLAGS: -D warnings -D missing_docs
       - name: run the examples
@@ -38,6 +44,7 @@ jobs:
           cargo run --example basic
           cargo run --example staged
           cargo run --example hooks
+          cargo run --example flags --features control-table/bitflags
       - name: Install Rust 1.92 (rust-version)
         uses: dtolnay/rust-toolchain@1.92
       - name: cargo build on rust-version
@@ -47,10 +54,10 @@ jobs:
     name: nightly, all features
     runs-on: ubuntu-latest
     env:
-      FEATURES: control-table/fn-align,control-table/defmt
+      FEATURES: control-table/fn-align,control-table/defmt,control-table/bitflags
     steps:
       - uses: actions/checkout@v4
-      # rust-src: two ui fixtures quote a line of core's source in their error.
+      # rust-src: three ui fixtures quote lines of core's source in their error.
       - name: Install Rust (nightly + clippy + rust-src)
         uses: dtolnay/rust-toolchain@nightly
         with:

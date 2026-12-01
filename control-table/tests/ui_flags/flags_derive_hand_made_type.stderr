@@ -1,0 +1,5 @@
+error: The field of a `Flags` type must be the one `bitflags!` writes, or a `u8`, `u16`, `u32`, `i8`, `i16` or `i32`. Declare the type inside `bitflags!`, or give it one of those integers.
+  --> tests/ui_flags/flags_derive_hand_made_type.rs:14:16
+   |
+14 | pub struct Odd(Inner);
+   |                ^^^^^

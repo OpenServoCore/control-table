@@ -1,0 +1,18 @@
+error[E0277]: `Fault` cannot be a table field
+  --> tests/ui_flags/flags_without_derive.rs:17:16
+   |
+17 |     pub fault: Fault,
+   |                ^^^^^ this type is not a primitive, an `Enum` type or a `Flags` type
+   |
+help: the trait `control_table::TypeRules` is not implemented for `Fault`
+  --> tests/ui_flags/flags_without_derive.rs:7:1
+   |
+ 7 | / bitflags::bitflags! {
+ 8 | |     #[derive(Copy, Clone)]
+ 9 | |     pub struct Fault: u16 {
+10 | |         const STALL = 1;
+11 | |     }
+12 | | }
+   | |_^
+   = note: Add `#[derive(Enum)]` to a `#[repr(u8)]` enum, or add `#[derive(Flags)]` to the derive list inside its `bitflags!` block (feature `bitflags`).
+   = note: this error originates in the macro `$crate::__declare_public_bitflags` which comes from the expansion of the macro `bitflags::bitflags` (in Nightly builds, run with -Z macro-backtrace for more info)
