@@ -127,7 +127,6 @@ pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, k
 /// `addr` is a one-byte unit of the view's table, as
 /// [`View::read_fixed`] requires.
 #[inline(never)]
-#[cfg_attr(feature = "fn-align", rustc_align(4))]
 pub unsafe fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<(), Error> {
     // SAFETY: forwarded.
     let b = unsafe { view.read_fixed(addr, 1)? };
@@ -183,7 +182,6 @@ unsafe fn rhs(view: &View, v: i32, reg: bool, width: u8, signed: bool) -> Result
 /// one aligned unit of the rule's width, as [`View::read_fixed`] requires.
 /// [`assert_rule_units`] checks this for a table's rules.
 #[inline(never)]
-#[cfg_attr(feature = "fn-align", rustc_align(4))]
 pub unsafe fn check_cmp(view: &View, addr: u16, spec: u16, val: u32) -> Result<(), Error> {
     let width = (spec & SPEC_WIDTH) as u8;
     let signed = spec & SPEC_SIGNED != 0;

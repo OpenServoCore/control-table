@@ -10,7 +10,6 @@
 #![doc = include_str!("../docs/design.md")]
 #![doc = include_str!("../docs/features.md")]
 #![no_std]
-#![cfg_attr(feature = "fn-align", feature(fn_align))]
 
 #[cfg(any(test, feature = "host"))]
 extern crate std;

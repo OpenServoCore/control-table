@@ -77,7 +77,6 @@ impl<'a> View<'a> {
     // Outlined: inlining at the rule-body sites gained no speed for more
     // code, the cost is the loads, not the call.
     #[inline(never)]
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     pub unsafe fn read_fixed(&self, addr: u16, len: usize) -> Result<[u8; 4], Error> {
         let lo = addr as usize;
         let hi = match lo.checked_add(len) {
@@ -111,7 +110,6 @@ impl<'a> View<'a> {
     ///
     /// As [`View::read_fixed`], bounds checked there.
     #[cold]
-    #[cfg_attr(feature = "fn-align", rustc_align(4))]
     unsafe fn read_mixed(
         &self,
         lo: usize,

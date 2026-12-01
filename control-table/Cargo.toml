@@ -52,11 +52,6 @@ bitflags         = ["dep:bitflags"]
 # `control_table::host`: export descriptors to JSON, read them back and code
 # values. Needs `std`.
 host             = ["dep:serde", "dep:serde_json"]
-# Nightly: pin the hot read and write paths to 4-byte function alignment, for
-# targets where a function's fetch timing depends on where it starts.
-fn-align         = []
 
 [package.metadata.docs.rs]
-# The nightly-only features stay off so the docs build does not depend on an
-# unstable library feature.
-features = ["defmt", "bitflags", "host"]
+all-features = true
