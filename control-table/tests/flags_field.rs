@@ -3,7 +3,7 @@
 //! descriptor's flag names, and a read-only field with names and no rule.
 
 use control_table::{
-    Block, Enum, Error, FieldKind, FlagDesc, Flags, RegisterFile, StagedWrites, Table,
+    Block, Enum, Error, FieldKind, FlagDesc, Flags, RegisterFile, RegisterMap, StagedWrites, Table,
     ValidationKind,
 };
 
@@ -191,7 +191,10 @@ fn read_only_flags_field_has_no_rule_and_keeps_its_names() {
     assert!(matches!(fault.kind, FieldKind::Flags(_)));
     // Rules: fault_mask, limit, one_limit (max_ones), narrow (bits),
     // ext, per_axis x2. None for the read-only fields or `raw`.
-    let addrs: Vec<u16> = Regs::CMP_RULES.iter().map(|r| r.addr).collect();
+    let addrs: Vec<u16> = <RegsCell as RegisterMap>::CMP_RULES
+        .iter()
+        .map(|r| r.addr)
+        .collect();
     assert_eq!(addrs, [2, 8, 9, 9, 10, 12, 14, 15]);
 }
 

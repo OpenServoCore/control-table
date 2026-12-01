@@ -38,11 +38,6 @@ const BASIC_CMP_RULES: &[crate::rules::CmpRule] = &[
     },
 ];
 
-static BASIC_SECTIONS: &[SectionMeta] = &[SectionMeta {
-    base: 0,
-    size: BASIC_SIZE as u16,
-}];
-
 // Every byte writable except byte 3 (read-only, mid-range).
 const BASIC_WRITABLE: &[u32] = &[!(1u32 << 3)];
 
@@ -72,7 +67,6 @@ impl Basic {
 unsafe impl RegisterMap for Basic {
     const SIZE: usize = BASIC_SIZE;
     const WRITABLE: &'static [u32] = BASIC_WRITABLE;
-    const SECTIONS: &'static [SectionMeta] = BASIC_SECTIONS;
     const CMP_RULES: &'static [crate::rules::CmpRule] = BASIC_CMP_RULES;
     const ALLOWED_RULES: &'static [crate::rules::AllowedRule] = BASIC_ALLOWED_RULES;
     const UNIT_START: &'static [u32] = BASIC_UNITS;
@@ -275,11 +269,6 @@ const MASK_SIZE: usize = 96;
 // word0 all writable; word1 hole at bit 18 (byte 50); word2 hole at bit 0 (byte 64).
 const MASK_WRITABLE: &[u32] = &[0xFFFF_FFFF, !(1u32 << 18), !(1u32 << 0)];
 
-static MASK_SECTIONS: &[SectionMeta] = &[SectionMeta {
-    base: 0,
-    size: MASK_SIZE as u16,
-}];
-
 struct MaskFix {
     store: UnsafeCell<[u8; MASK_SIZE]>,
 }
@@ -299,7 +288,6 @@ impl MaskFix {
 unsafe impl RegisterMap for MaskFix {
     const SIZE: usize = MASK_SIZE;
     const WRITABLE: &'static [u32] = MASK_WRITABLE;
-    const SECTIONS: &'static [SectionMeta] = MASK_SECTIONS;
     fn base(&self) -> *mut u8 {
         self.store.get() as *mut u8
     }

@@ -414,9 +414,6 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         })
         .collect();
-    let n_units = units.len();
-    let n_writable = writable.len();
-    let n_fields = field_descs.len();
     let n_cmp_expr = if cmp_by_type {
         quote!(0 #(+ #cmp_counts)*)
     } else {
@@ -446,38 +443,26 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             out
         })
     };
-    let meta_macro = Ident::new(
-        &crate::common::flat_meta_macro_name(struct_ty),
-        struct_ty.span(),
-    );
+    let meta_macro = quote::format_ident!("__ct_block_{}", struct_ty);
     let hooks_emit = build_hooks_emit(struct_ty, &hook_bindings);
 
     Ok(quote! {
-        impl #struct_ty {
-            /// Size of the block in bytes.
-            pub const CT_SIZE: u16 = ::core::mem::size_of::<Self>() as u16;
-            #[doc(hidden)]
-            pub const CT_WRITABLE: [(u16, u16); #n_writable] = [#(#writable),*];
+        // SAFETY: every list is built from this struct's own fields and
+        // their offsets.
+        unsafe impl ::control_table::__private::BlockLayout for #struct_ty {
+            const WRITABLE: &'static [(u16, u16)] = &[#(#writable),*];
 
-            // Block-relative rule descriptors; the Section derive rebases `addr`
-            // into table-absolute form (register RHS addrs are already absolute).
-            #[doc(hidden)]
-            pub const CT_CMP_RULES: [::control_table::__private::CmpRule; #n_cmp_expr] =
-                #cmp_init;
-            #[doc(hidden)]
-            pub const CT_ALLOWED_RULES: [::control_table::__private::AllowedRule; #n_allowed] =
-                #allowed_init;
+            // The rule addresses are relative to the block. A rule's register
+            // side is a table address already.
+            const CMP_RULES: &'static [::control_table::__private::CmpRule] = &#cmp_init;
+            const ALLOWED_RULES: &'static [::control_table::__private::AllowedRule] =
+                &#allowed_init;
 
-            // Block-relative field descriptors; the Section derive rebases
-            // `addr` into table-absolute form.
-            #[doc(hidden)]
-            pub const CT_FIELDS: [::control_table::descriptor::FieldDesc; #n_fields] =
-                [#(#field_descs),*];
+            const FIELDS: &'static [::control_table::descriptor::FieldDesc] =
+                &[#(#field_descs),*];
 
-            // (offset, size, unit width) of every field, skipped ones included,
-            // for the table's `UNIT_START`.
-            #[doc(hidden)]
-            pub const CT_UNITS: [(u16, u16, u16); #n_units] = [#(#units),*];
+            // (offset, size, unit width) of every field, skipped ones included.
+            const UNITS: &'static [(u16, u16, u16)] = &[#(#units),*];
         }
 
         #(
@@ -501,12 +486,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         const _: () = {
             assert!(
                 0 #(+ #size_terms)* == ::core::mem::size_of::<#struct_ty>(),
-                "Block struct has repr(C) padding; add explicit `_rsvd` fields so the flat read path never exposes uninitialized bytes",
+                "Block struct has repr(C) padding. Order the fields so each is naturally aligned, or add a `#[ct_field(skip)]` field where the gap is, so every byte of the register map is initialized.",
             );
         };
 
+        // The field list, for the Section derive. A section names its block
+        // by type, and `use` brings a macro along with a type of the same
+        // name, so the alias below is how the section finds this macro.
         #[doc(hidden)]
-        #[macro_export]
         macro_rules! #meta_macro {
             (@addr_consts base = $base:expr, block_ty = $bty:path) => {
                 #(
@@ -530,6 +517,9 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 )*
             };
         }
+        #[doc(hidden)]
+        #[allow(unused_imports)]
+        pub(crate) use #meta_macro as #struct_ty;
     })
 }
 

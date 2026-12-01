@@ -349,7 +349,6 @@ pub fn for_each_rule<M: RegisterMap + ?Sized>(
 mod tests {
     use super::*;
 
-    use crate::map::SectionMeta;
     use crate::units::A4;
     use std::vec::Vec;
 
@@ -712,7 +711,6 @@ mod tests {
     unsafe impl RegisterMap for Chunked {
         const SIZE: usize = CHUNKED_SIZE;
         const WRITABLE: &'static [u32] = &[!0; 3];
-        const SECTIONS: &'static [SectionMeta] = &[];
         const CMP_RULES: &'static [CmpRule] = CHUNKED_CMP;
         const ALLOWED_RULES: &'static [AllowedRule] = CHUNKED_ALLOWED;
         const CMP_FROM: &'static [u8] = &CHUNKED_CMP_FROM;

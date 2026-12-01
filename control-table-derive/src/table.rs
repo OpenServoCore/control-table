@@ -55,13 +55,17 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     }
 
     let words = quote!((#size as usize).div_ceil(32));
-
-    let writable_fill: Vec<TokenStream2> = sec_tys
+    let layouts: Vec<TokenStream2> = sec_tys
         .iter()
-        .map(|ty| {
+        .map(|ty| quote!(<#ty as ::control_table::__private::SectionLayout>))
+        .collect();
+
+    let writable_fill: Vec<TokenStream2> = layouts
+        .iter()
+        .map(|l| {
             quote! {
                 {
-                    let spans = <#ty>::CT_WRITABLE_ABS;
+                    let spans = #l::WRITABLE;
                     let mut si = 0;
                     while si < spans.len() {
                         let (off, len) = spans[si];
@@ -78,12 +82,12 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
-    let unit_fill: Vec<TokenStream2> = sec_tys
+    let unit_fill: Vec<TokenStream2> = layouts
         .iter()
-        .map(|ty| {
+        .map(|l| {
             quote! {
                 {
-                    let units = <#ty>::CT_UNITS_ABS;
+                    let units = #l::UNITS;
                     let mut si = 0;
                     while si < units.len() {
                         let (off, len, unit) = units[si];
@@ -102,54 +106,33 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         })
         .collect();
 
-    let section_metas: Vec<TokenStream2> = sec_tys
-        .iter()
-        .map(|ty| {
-            quote! {
-                ::control_table::SectionMeta {
-                    base: <#ty>::BASE,
-                    size: <#ty>::SECTION_SIZE,
-                }
-            }
-        })
-        .collect();
     let chunks = quote!((#size as usize).div_ceil(::control_table::__private::RULE_CHUNK));
 
-    let n_cmp = quote!(0 #(+ <#sec_tys>::CT_CMP_RULES_ABS.len())*);
-    let n_allowed = quote!(0 #(+ <#sec_tys>::CT_ALLOWED_RULES_ABS.len())*);
-    let n_fields = quote!(0 #(+ <#sec_tys>::CT_FIELDS_ABS.len())*);
+    let n_cmp = quote!(0 #(+ #layouts::CMP_RULES.len())*);
+    let n_allowed = quote!(0 #(+ #layouts::ALLOWED_RULES.len())*);
+    let n_fields = quote!(0 #(+ #layouts::FIELDS.len())*);
 
-    let cmp_fill: Vec<TokenStream2> = sec_tys
+    let cmp_fill: Vec<TokenStream2> = layouts
         .iter()
-        .map(|ty| {
+        .map(|l| {
+            crate::common::fill_loop(quote!(#l::CMP_RULES), quote!(), quote!(out[__n] = src[i];))
+        })
+        .collect();
+
+    let allowed_fill: Vec<TokenStream2> = layouts
+        .iter()
+        .map(|l| {
             crate::common::fill_loop(
-                quote!(<#ty>::CT_CMP_RULES_ABS),
+                quote!(#l::ALLOWED_RULES),
                 quote!(),
                 quote!(out[__n] = src[i];),
             )
         })
         .collect();
 
-    let allowed_fill: Vec<TokenStream2> = sec_tys
+    let fields_fill: Vec<TokenStream2> = layouts
         .iter()
-        .map(|ty| {
-            crate::common::fill_loop(
-                quote!(<#ty>::CT_ALLOWED_RULES_ABS),
-                quote!(),
-                quote!(out[__n] = src[i];),
-            )
-        })
-        .collect();
-
-    let fields_fill: Vec<TokenStream2> = sec_tys
-        .iter()
-        .map(|ty| {
-            crate::common::fill_loop(
-                quote!(<#ty>::CT_FIELDS_ABS),
-                quote!(),
-                quote!(out[__n] = src[i];),
-            )
-        })
+        .map(|l| crate::common::fill_loop(quote!(#l::FIELDS), quote!(), quote!(out[__n] = src[i];)))
         .collect();
 
     let dispatch_calls: Vec<TokenStream2> = sec_idents
@@ -181,20 +164,20 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     let base_offset_asserts: Vec<TokenStream2> = sec_idents
         .iter()
-        .zip(&sec_tys)
-        .map(|(name, ty)| {
+        .zip(&layouts)
+        .map(|(name, l)| {
             quote! {
                 assert!(
-                    ::core::mem::offset_of!(#table_ty, #name) as u16 == <#ty>::BASE,
-                    "section base must equal its byte offset in the table (address IS offset)",
+                    ::core::mem::offset_of!(#table_ty, #name) as u16 == #l::BASE,
+                    "section base must equal its byte offset in the table",
                 );
             }
         })
         .collect();
 
-    let extents: Vec<TokenStream2> = sec_tys
+    let extents: Vec<TokenStream2> = layouts
         .iter()
-        .map(|ty| quote!((<#ty>::BASE, <#ty>::SECTION_SIZE)))
+        .map(|l| quote!((#l::BASE, #l::SIZE)))
         .collect();
 
     let where_clause = crate::common::hooks_where_clause(&hooks_bound);
@@ -228,47 +211,6 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     Ok(quote! {
         impl #table_ty {
-            #[doc(hidden)]
-            pub const WRITABLE_WORDS: [u32; #words] = {
-                let mut w = [0u32; #words];
-                #(#writable_fill)*
-                w
-            };
-
-            #[doc(hidden)]
-            pub const UNIT_START_WORDS: [u32; #words] = {
-                let mut w = [!0u32; #words];
-                #(#unit_fill)*
-                w
-            };
-
-            #[doc(hidden)]
-            pub const CMP_RULES: [::control_table::__private::CmpRule; #n_cmp] = {
-                let mut out =
-                    [::control_table::__private::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
-                let mut __n = 0;
-                #(#cmp_fill)*
-                out
-            };
-
-            #[doc(hidden)]
-            pub const ALLOWED_RULES: [::control_table::__private::AllowedRule; #n_allowed] = {
-                let mut out =
-                    [::control_table::__private::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
-                let mut __n = 0;
-                #(#allowed_fill)*
-                out
-            };
-
-            #[doc(hidden)]
-            pub const CMP_FROM: [u8; #chunks] = ::control_table::__private::cmp_from(&Self::CMP_RULES);
-
-            #[doc(hidden)]
-            pub const ALLOWED_FROM: [u8; #chunks] =
-                ::control_table::__private::allowed_from(&Self::ALLOWED_RULES);
-
-            // Table-absolute field descriptors for the host-side exporter; not
-            // in the RegisterMap trait - the exporter names the table directly.
             /// The descriptor of every field that is not skipped, in address
             /// order, with table addresses.
             pub const FIELDS: [::control_table::descriptor::FieldDesc; #n_fields] = {
@@ -410,19 +352,44 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         )*
 
         // SAFETY: `base` is the cell's `UnsafeCell` pointer to the `size`-byte
-        // table; the constants are built from the same derives' layout.
+        // table, and every constant is built from the sections' layouts.
         unsafe impl ::control_table::RegisterMap for #cell_ty {
             const SIZE: usize = #size as usize;
-            const WRITABLE: &'static [u32] = &#table_ty::WRITABLE_WORDS;
-            const SECTIONS: &'static [::control_table::SectionMeta] =
-                &[#(#section_metas),*];
-            const CMP_RULES: &'static [::control_table::__private::CmpRule] =
-                &#table_ty::CMP_RULES;
-            const ALLOWED_RULES: &'static [::control_table::__private::AllowedRule] =
-                &#table_ty::ALLOWED_RULES;
-            const CMP_FROM: &'static [u8] = &#table_ty::CMP_FROM;
-            const ALLOWED_FROM: &'static [u8] = &#table_ty::ALLOWED_FROM;
-            const UNIT_START: &'static [u32] = &#table_ty::UNIT_START_WORDS;
+
+            const WRITABLE: &'static [u32] = &{
+                let mut w = [0u32; #words];
+                #(#writable_fill)*
+                w
+            };
+
+            const CMP_RULES: &'static [::control_table::__private::CmpRule] = &{
+                let mut out =
+                    [::control_table::__private::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
+                let mut __n = 0;
+                #(#cmp_fill)*
+                out
+            };
+
+            const ALLOWED_RULES: &'static [::control_table::__private::AllowedRule] = &{
+                let mut out =
+                    [::control_table::__private::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
+                let mut __n = 0;
+                #(#allowed_fill)*
+                out
+            };
+
+            const CMP_FROM: &'static [u8] =
+                &::control_table::__private::cmp_from::<{ #chunks }>(Self::CMP_RULES);
+
+            const ALLOWED_FROM: &'static [u8] =
+                &::control_table::__private::allowed_from::<{ #chunks }>(Self::ALLOWED_RULES);
+
+            const UNIT_START: &'static [u32] = &{
+                let mut w = [!0u32; #words];
+                #(#unit_fill)*
+                w
+            };
+
             fn base(&self) -> *mut u8 {
                 self.0.get() as *mut u8
             }
@@ -460,18 +427,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             );
             assert!(
                 ::core::mem::size_of::<#table_ty>() == (#size as usize),
-                "Table struct size does not equal its declared size; add an explicit `_rsvd` tail array to fill the table budget",
+                "Table struct size does not equal its `size`. Add a `#[ct_table(skip)]` tail array to fill it.",
             );
             assert!(
                 0 #(+ #size_terms)* == ::core::mem::size_of::<#table_ty>(),
-                "Table struct has repr(C) padding; add explicit `_rsvd` fields so the flat read path never exposes uninitialized bytes",
+                "Table struct has repr(C) padding. Add a `#[ct_table(skip)]` array where the gap is, so every byte of the register map is initialized.",
             );
 
             #(#base_offset_asserts)*
 
             ::control_table::__private::assert_rule_units(
-                &#table_ty::CMP_RULES,
-                &#table_ty::UNIT_START_WORDS,
+                <#cell_ty as ::control_table::RegisterMap>::CMP_RULES,
+                <#cell_ty as ::control_table::RegisterMap>::UNIT_START,
             );
 
             const EXTENTS: &[(u16, u16)] = &[#(#extents),*];
