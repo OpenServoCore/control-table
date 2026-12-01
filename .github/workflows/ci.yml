@@ -99,4 +99,4 @@ jobs:
           components: miri
       - uses: Swatinem/rust-cache@v2
       - name: cargo miri test
-        run: cargo +nightly miri test -p control-table --features bitflags --lib --test shared_cell --test gap_rules --test flags_field --test as_field
+        run: cargo +nightly miri test -p control-table --features bitflags --lib --test shared_cell --test checked_writes --test flags_field --test as_field

@@ -221,8 +221,7 @@ mod table;
 ///   integer (E0277, "the trait bound `u16: From<Gains>` is not
 ///   satisfied").
 /// - `hook = method` without `#[ct_block(hooks = ...)]`.
-/// - `access = reserved` (use `skip`), an unknown `access` value, or an
-///   unknown key.
+/// - An unknown `access` value, or an unknown key.
 ///
 /// Three more errors come from the `Table` derive, since only the table knows
 /// every field. They are a compare against a field of another width, an

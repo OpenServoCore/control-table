@@ -37,12 +37,12 @@ pub struct Goal {
     // Cross-section compare: goal stays <= the config ceiling byte.
     #[ct_field(le = &config::addr::limits::MAX_RATIO)]
     pub target: u8,
-    #[ct_field(hook = on_target)]
+    #[ct_field(hook = on_commit)]
     pub commit: u8,
 }
 
 pub trait GoalHooks {
-    fn on_target(&mut self, v: u8);
+    fn on_commit(&mut self, v: u8);
 }
 
 // --- Sections ------------------------------------------------------------
@@ -188,7 +188,7 @@ struct Rec {
 }
 
 impl GoalHooks for Rec {
-    fn on_target(&mut self, v: u8) {
+    fn on_commit(&mut self, v: u8) {
         self.hit = Some(v);
     }
 }

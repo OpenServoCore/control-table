@@ -1,0 +1,59 @@
+error[E0200]: the trait `RegisterMap` requires an `unsafe impl` declaration
+  --> tests/ui_safe/unsafe_impls.rs:11:1
+   |
+11 | impl RegisterMap for Nowhere {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the trait `RegisterMap` enforces invariants that the compiler can't check. Review the trait documentation and make sure this implementation upholds those invariants before adding the `unsafe` keyword
+help: add `unsafe` to this trait implementation
+   |
+11 | unsafe impl RegisterMap for Nowhere {
+   | ++++++
+
+error[E0200]: the trait `Scalar` requires an `unsafe impl` declaration
+  --> tests/ui_safe/unsafe_impls.rs:27:1
+   |
+27 | impl Scalar for Two {}
+   | ^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the trait `Scalar` enforces invariants that the compiler can't check. Review the trait documentation and make sure this implementation upholds those invariants before adding the `unsafe` keyword
+help: add `unsafe` to this trait implementation
+   |
+27 | unsafe impl Scalar for Two {}
+   | ++++++
+
+error[E0200]: the trait `control_table::__private::TypeRules` requires an `unsafe impl` declaration
+  --> tests/ui_safe/unsafe_impls.rs:30:1
+   |
+30 | impl TypeRules for Two {
+   | ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the trait `control_table::__private::TypeRules` enforces invariants that the compiler can't check. Review the trait documentation and make sure this implementation upholds those invariants before adding the `unsafe` keyword
+help: add `unsafe` to this trait implementation
+   |
+30 | unsafe impl TypeRules for Two {
+   | ++++++
+
+error[E0200]: the trait `SectionOf<Nowhere>` requires an `unsafe impl` declaration
+  --> tests/ui_safe/unsafe_impls.rs:38:1
+   |
+38 | impl SectionOf<Nowhere> for Two {}
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the trait `SectionOf<Nowhere>` enforces invariants that the compiler can't check. Review the trait documentation and make sure this implementation upholds those invariants before adding the `unsafe` keyword
+help: add `unsafe` to this trait implementation
+   |
+38 | unsafe impl SectionOf<Nowhere> for Two {}
+   | ++++++
+
+error[E0200]: the trait `control_table::__private::BlockLayout` requires an `unsafe impl` declaration
+  --> tests/ui_safe/unsafe_impls.rs:41:1
+   |
+41 | impl BlockLayout for Two {
+   | ^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: the trait `control_table::__private::BlockLayout` enforces invariants that the compiler can't check. Review the trait documentation and make sure this implementation upholds those invariants before adding the `unsafe` keyword
+help: add `unsafe` to this trait implementation
+   |
+41 | unsafe impl BlockLayout for Two {
+   | ++++++

@@ -1,4 +1,4 @@
-// Hole: writes staged (and checked) against one table are committed to another.
+// Guards: writes staged and checked on one table cannot be committed to another.
 // Refused by: `StagedWrites<M>` carries its table type (E0308).
 #![allow(unused)]
 use control_table::{RegisterFile, StagedWrites};

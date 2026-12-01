@@ -1,0 +1,19 @@
+error[E0080]: evaluation panicked: an off-pair rule's partner is not one field of the guarded field's width
+  --> tests/ui/off_pair_partner_width.rs:27:10
+   |
+27 | #[derive(Table)]
+   |          ^^^^^ evaluation of `_` failed inside this call
+   |
+note: inside `control_table::__private::assert_rule_units`
+  --> $RUST/core/src/panic.rs
+   |
+   |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+   |
+  ::: src/rules.rs
+   |
+   | /         assert!(
+   | |             r.spec & SPEC_OFF_PAIR == 0 || one_unit(unit_start, r.addr as usize ^ w, w),
+   | |             "an off-pair rule's partner is not one field of the guarded field's width"
+   | |         );
+   | |_________- in this macro invocation
