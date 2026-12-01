@@ -131,7 +131,7 @@ pub struct Regs {
 use addr::status::status as a;
 use field::status::status as f;
 
-const COMPARE: Result<(), Error> = Err(Error::ValidationError(ValidationKind::Compare));
+const COMPARE: Result<(), Error> = Err(Error::Validation(ValidationKind::Compare));
 
 #[test]
 fn flags_field_starts_empty() {
@@ -190,8 +190,8 @@ fn flags_field_moves_as_its_integer() {
 #[test]
 fn read_only_flags_field_has_no_rule_and_keeps_its_names() {
     let regs = RegsCell::new();
-    assert_eq!(regs.write(a::FAULT, &[1, 0]), Err(Error::AccessError));
-    assert_eq!(regs.write(a::CAPS, &[1, 0, 0, 0]), Err(Error::AccessError));
+    assert_eq!(regs.write(a::FAULT, &[1, 0]), Err(Error::Access));
+    assert_eq!(regs.write(a::CAPS, &[1, 0, 0, 0]), Err(Error::Access));
     regs.set(f::FAULT, Fault::STALL);
     assert_eq!(regs.get(f::FAULT), Fault::STALL);
     let fault = Regs::FIELDS.iter().find(|d| d.name == "fault").unwrap();

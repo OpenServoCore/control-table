@@ -21,6 +21,7 @@ The first release of `control-table` and `control-table-derive`.
 - An `addr` module with a `u16` constant per field, and `FIELDS` descriptors for host tools.
 - `unsafe` traits `RegisterMap`, `Scalar` and `SectionOf`, which only the derives implement.
 - A `host` feature with the `control_table::host` module, for host tools. `Descriptor::new` makes an owned copy of a table's `FIELDS` and size that derives `Serialize` and `Deserialize`, `to_json` renders it as pretty JSON, and `check_file` compares a checked-in file with a fresh export. `Descriptor::parse` and `field` read a descriptor back, and `decode` and `encode` turn a field's bytes into a `Value` and back by the field's kind, with `CodecError` when they cannot.
+- `Error` and `ValidationKind`, with `Display`, and `core::error::Error` for `Error`.
 - Features `defmt`, `bitflags`, `host` and `fn-align` (nightly).
 
 [0.1.0]: https://github.com/OpenServoCore/control-table

@@ -49,7 +49,7 @@ pub struct Regs {
 use addr::s::g as a;
 use field::s::g as f;
 
-const BAD: Result<(), Error> = Err(Error::ValidationError(ValidationKind::Enum));
+const BAD: Result<(), Error> = Err(Error::Validation(ValidationKind::Enum));
 
 #[test]
 fn an_array_of_enum_or_bool_checks_every_element() {
@@ -100,7 +100,7 @@ fn a_write_inside_a_ruled_field_checks_the_merged_value() {
     // The high byte alone: the rule sees it over the live low byte.
     assert_eq!(
         cell.write(a::TARGET + 1, &[0x02]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     assert_eq!(cell.write(a::TARGET + 1, &[0x00]), Ok(()));
     assert_eq!(cell.get(f::TARGET), 0x00FF);

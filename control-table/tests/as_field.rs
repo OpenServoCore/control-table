@@ -86,9 +86,9 @@ fn as_field_rules_run_on_the_integer() {
     regs.write(a::GAINS, &0x0FFFu16.to_le_bytes()).unwrap();
     assert_eq!(
         regs.write(a::GAINS, &0x1000u16.to_le_bytes()),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
-    assert_eq!(regs.write(a::PACKED, &[0, 0]), Err(Error::AccessError));
+    assert_eq!(regs.write(a::PACKED, &[0, 0]), Err(Error::Access));
 }
 
 #[test]

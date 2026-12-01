@@ -137,14 +137,14 @@ fn a_host_write_runs_each_kind_of_check() {
     assert!(t.write(a::FLAG, &[1]).is_ok());
     assert_eq!(
         t.write(a::FLAG, &[2]),
-        Err(Error::ValidationError(ValidationKind::Enum))
+        Err(Error::Validation(ValidationKind::Enum))
     );
 
     // immediate compare: ratio <= 100.
     assert!(t.write(a::RATIO, &[100]).is_ok());
     assert_eq!(
         t.write(a::RATIO, &[101]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 
     // signed abs compare: |trim| <= 5. 0 and -5 (0xFB) pass, -6 (0xFA) and
@@ -153,22 +153,22 @@ fn a_host_write_runs_each_kind_of_check() {
     assert!(t.write(a::TRIM, &[0xFB]).is_ok());
     assert_eq!(
         t.write(a::TRIM, &[6]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     assert_eq!(
         t.write(a::TRIM, &[0xFA]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 
     // register compare: target < ceiling (50).
     assert!(t.write(a::TARGET, &[49]).is_ok());
     assert_eq!(
         t.write(a::TARGET, &[50]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 
     // ro field rejected by the writable mask.
-    assert_eq!(t.write(a::RO, &[0]), Err(Error::AccessError));
+    assert_eq!(t.write(a::RO, &[0]), Err(Error::Access));
 }
 
 mod off_pair {
@@ -214,7 +214,7 @@ mod off_pair {
             b
         };
         let t = OtCell::new();
-        let refused = Err(Error::ValidationError(ValidationKind::Compare));
+        let refused = Err(Error::Validation(ValidationKind::Compare));
         assert_eq!(t.write(a::LO, &pair(120, 180)), Ok(()));
         assert_eq!(t.write(a::LO, &pair(0, 0)), Ok(()));
         assert_eq!(t.write(a::LO, &pair(0, 180)), refused);

@@ -147,14 +147,14 @@ fn fresh() -> TableCell {
 fn write_to_ro_byte_rejected_by_mask() {
     let t = fresh();
     let err = t.write(addr::config::ident::MODEL, &[1, 2]).unwrap_err();
-    assert_eq!(err, Error::AccessError);
+    assert_eq!(err, Error::Access);
 }
 
 #[test]
 fn write_rejected_by_enum_rule() {
     let t = fresh();
     let err = t.write(addr::config::limits::MODE, &[9]).unwrap_err();
-    assert_eq!(err, Error::ValidationError(ValidationKind::Enum));
+    assert_eq!(err, Error::Validation(ValidationKind::Enum));
     t.write(addr::config::limits::MODE, &[Mode::Run as u8])
         .unwrap();
 }
@@ -165,7 +165,7 @@ fn write_rejected_by_compare_rule() {
     let err = t
         .write(addr::config::limits::MAX_RATIO, &[200])
         .unwrap_err();
-    assert_eq!(err, Error::ValidationError(ValidationKind::Compare));
+    assert_eq!(err, Error::Validation(ValidationKind::Compare));
     t.write(addr::config::limits::MAX_RATIO, &[100]).unwrap();
 }
 
@@ -175,7 +175,7 @@ fn cross_section_compare_reads_config_ceiling() {
     t.write(addr::config::limits::MAX_RATIO, &[50]).unwrap();
     assert_eq!(
         t.write(addr::control::goal::TARGET, &[80]).unwrap_err(),
-        Error::ValidationError(ValidationKind::Compare)
+        Error::Validation(ValidationKind::Compare)
     );
     t.write(addr::control::goal::TARGET, &[40]).unwrap();
     let mut got = [0u8; 1];

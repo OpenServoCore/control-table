@@ -68,10 +68,7 @@ fn main() {
     // is refused and the mask stays as it was.
     regs.write(a::FAULT_MASK, &[0b0000_0011]).unwrap();
     let unknown_bit = regs.write(a::FAULT_MASK, &[0b0000_1000]);
-    assert_eq!(
-        unknown_bit,
-        Err(Error::ValidationError(ValidationKind::Compare))
-    );
+    assert_eq!(unknown_bit, Err(Error::Validation(ValidationKind::Compare)));
 
     // The firmware reads the mask as a `Fault` and records what it saw.
     let mask = regs.get(f::FAULT_MASK);

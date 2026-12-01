@@ -103,7 +103,7 @@ fn a_field_starts_at_the_default_and_takes_only_a_variant() {
     for bad in [0u8, 3, 201] {
         assert_eq!(
             regs.write(GEAR, &[bad]),
-            Err(Error::ValidationError(ValidationKind::Enum))
+            Err(Error::Validation(ValidationKind::Enum))
         );
     }
 }
