@@ -4,7 +4,7 @@ A staged write is checked now and stored later. [`RegisterFile::stage`] runs the
 
 A [`Snapshot`] marks a point in the buffer. [`StagedWrites::revert_to`] drops everything staged after it. This is the way to back out of a message that fails halfway through. A snapshot that is used after its buffer was cleared or reverted to an earlier point does no harm. It keeps or drops whole writes, never part of one.
 
-```
+```rust
 # use control_table::{Block, Error, RegisterFile, StagedWrites, Table, ValidationKind};
 # #[repr(C)]
 # #[derive(Block)]

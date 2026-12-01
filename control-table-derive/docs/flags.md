@@ -2,7 +2,7 @@ Makes a `bitflags` type a table field. It needs the `bitflags` feature of `contr
 
 Declare the type as a struct that holds one integer, derive `Flags` on it, and give it its flags with `bitflags! { impl Name: u8 { ... } }`. A block field of the type then needs no attribute. The host can only set the bits the type defines, `get` and `set` move the field with one load or one store, and the field's descriptor lists the flag names.
 
-```
+```rust
 use bitflags::bitflags;
 use control_table::{Block, Error, FieldKind, Flags, RegisterFile, Table, ValidationKind};
 
