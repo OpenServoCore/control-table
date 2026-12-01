@@ -1,14 +1,15 @@
 //! A `no_std` register table, derived from plain `#[repr(C)]` structs.
 //!
-//! A register table (I call it a control table) is a block of memory in a
-//! device that a host reads and writes by address and length. Each address
+//! A register table is a block of memory in a device that a host reads and
+//! writes by address and length. This crate also calls it a control table.
+//! Each address
 //! holds a typed field. Some fields are read-only, some only take certain
 //! values, and some writes should wait and be applied together later. This
-//! crate gives you that table from a few structs and four derive macros. Your
+//! crate builds that table from a few structs and four derive macros. The
 //! firmware code reads and sets the fields by name, and the host uses the same
 //! bytes by address.
 //!
-//! I wrote it for small chips that run a fast control loop, where the main
+//! It is built for small chips that run a fast control loop, where the main
 //! loop and the interrupt handlers all use the same table. No call takes a
 //! lock, and reading or setting a field is one load or one store. The
 //! [Design choices](#design-choices) section at the end has the full contract.
@@ -24,7 +25,7 @@
 //!   It groups the fields that belong together.
 //! - A **section** is a `#[repr(C)]` struct of blocks with
 //!   `#[derive(Section)]`. It sits at a fixed base address and has a fixed
-//!   size, so you can leave room to grow.
+//!   size, so it can leave room to grow.
 //! - A **table** is a `#[repr(C)]` struct of sections with `#[derive(Table)]`.
 //!   The sections follow each other in the table, and each section's base
 //!   address is its byte offset in the table.
@@ -32,10 +33,10 @@
 //! The **register map** is the table seen as a flat run of bytes, from address
 //! 0 to the table size. The host only sees the register map.
 //!
-//! For a table struct `Regs`, you get:
+//! For a table struct `Regs`, the derives generate:
 //!
-//! - `Regs` itself, which stays a plain struct. You can own it, borrow it and
-//!   change its fields like any other struct. The derive adds `as_bytes`,
+//! - `Regs` itself, which stays a plain struct. It can be owned, borrowed and
+//!   changed like any other struct. The derive adds `as_bytes`,
 //!   `share` and `dispatch_events` to it.
 //! - `RegsCell`, which holds a `Regs` that several contexts share, for example
 //!   in a `static`. Every method on it takes `&self`. It has `get` and `set`
@@ -122,9 +123,9 @@
 //! }
 //! ```
 //!
-//! The generated code names this crate as `::control_table`, so depend on it
-//! under that name and do not rename it in `Cargo.toml`. You do not need to
-//! depend on `control-table-derive` yourself.
+//! The generated code names this crate as `::control_table`, so a project
+//! depends on it under that name and does not rename it in `Cargo.toml`.
+//! `control-table-derive` needs no dependency entry of its own.
 //!
 //! # Laying out a table
 //!
@@ -134,24 +135,24 @@
 //!   fill the gaps with reserved fields like `_rsvd: [u8; 3]` marked
 //!   `#[ct_field(skip)]`. The derives refuse padding because the host can read
 //!   every byte, and padding bytes are not initialized.
-//! - Give a section a `size` larger than its blocks if you want room to grow,
-//!   and fill the rest with a `#[ct_section(skip)]` tail array. The table
-//!   works the same way with `#[ct_table(skip)]`.
+//! - For room to grow, give a section a `size` larger than its blocks, and fill
+//!   the rest with a `#[ct_section(skip)]` tail array. The table works the same
+//!   way with `#[ct_table(skip)]`.
 //! - Put each section struct in its own module, named after the table field
 //!   that holds it, next to the table. The Table derive re-exports
 //!   `<field>::addr` and `<field>::field` from there.
 //! - In a section's module, bring each block type into scope by its bare name
 //!   (`use super::Limits;`).
-//! - Give every block struct a name that is unique in your crate. Each block
+//! - Give every block struct a name that is unique in its crate. Each block
 //!   defines a hidden `#[macro_export]` macro named after the crate and the
 //!   block, and two blocks with the same name clash.
 //! - Addresses are `u16`, so a table holds at most 65535 bytes.
 //!
 //! A block field can be an integer (`u8` to `u128`, `i8` to `i128`, `usize`,
 //! `isize`), `f32`, `f64`, `bool`, an [`Enum`] type, a `Flags` type, or an
-//! array of those. I would stay with fixed-width types, since `usize` changes
-//! the layout from one target to another. I would also keep the fields that
-//! the firmware shares between contexts at 4 bytes or less, since those are
+//! array of those. Fixed-width types are the better choice, since `usize`
+//! changes the layout from one target to another. The fields that the firmware
+//! shares between contexts are best kept at 4 bytes or less, since those are
 //! the ones that move whole (see [What a reader sees](#what-a-reader-sees)).
 //!
 //! # Flags and bit fields
@@ -162,9 +163,10 @@
 //!
 //! ## Flag sets
 //!
-//! Turn on the `bitflags` feature, add `bitflags` 2 to your own `Cargo.toml`,
-//! and put `Flags` in the derive list inside a `bitflags!` block. The type is
-//! then a field type like an enum, and a field of it needs no attribute.
+//! Turn on the `bitflags` feature, add `bitflags` 2 to the project's
+//! `Cargo.toml`, and put `Flags` in the derive list inside a `bitflags!` block.
+//! The type is then a field type like an enum, and a field of it needs no
+//! attribute.
 //!
 //! ```
 //! # #[cfg(feature = "bitflags")]
@@ -312,7 +314,7 @@
 //!
 //! A type from `bitfield-struct`, or from `modular-bitfield` with
 //! `#[repr(u16)]`, already converts both ways. For another type, write
-//! `From<u16> for Gains` and `From<Gains> for u16` yourself. The build fails
+//! `From<u16> for Gains` and `From<Gains> for u16` by hand. The build fails
 //! if either one is missing.
 //!
 //! The table holds the integer and not the packed type, because a host can
@@ -322,16 +324,16 @@
 //!
 //! # Two ways to hold a table
 //!
-//! There are two ways to hold a table, and which one you pick depends on who
-//! uses it.
+//! There are two ways to hold a table, and the choice depends on who uses
+//! it.
 //!
 //! The **plain table** is the `Regs` struct itself. Use it when one context
-//! owns the table, or when you guard it with a lock of your own, like a
-//! `critical_section::Mutex<RefCell<Regs>>`. You read and change its fields
-//! with ordinary borrows, the same as any other struct. `as_bytes` returns
-//! the register map as a byte array. `share` takes `&mut self` and
-//! returns a `&RegsCell` for as long as that borrow lasts, so the host-side
-//! byte methods work on a plain table too.
+//! owns the table, or when the caller guards it with a lock of its own, like a
+//! `critical_section::Mutex<RefCell<Regs>>`. Its fields are read and changed
+//! with ordinary borrows, the same as any other struct. `as_bytes` returns the
+//! register map as a byte array. `share` takes `&mut self` and returns a
+//! `&RegsCell` for as long as that borrow lasts, so the host-side byte methods
+//! work on a plain table too.
 //!
 //! ```
 //! # use control_table::{Block, Error, RegisterFile, Table, ValidationKind};
@@ -381,7 +383,7 @@
 //! goes through the byte methods. [What a reader sees](#what-a-reader-sees)
 //! explains what a context that interrupts another one gets.
 //!
-//! You can move between the two. `RegsCell::from_table` wraps a plain table
+//! A table can move between the two. `RegsCell::from_table` wraps a plain table
 //! in a cell, `into_inner` takes it back out, and `get_mut` borrows the plain
 //! table through a `&mut RegsCell`.
 //!
@@ -457,8 +459,8 @@
 //! `get` and `set` take a field of 1, 2 or 4 bytes. Those are the [`Scalar`]
 //! types `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32` and `bool`, and every
 //! [`Enum`] and `Flags` type. A wider field, like a `u64`, has a token too,
-//! but `get` and `set` refuse it at compile time. Read it with the byte
-//! methods instead.
+//! but `get` and `set` refuse it at compile time. Such a field is read with
+//! the byte methods instead.
 //!
 //! A token only works on a cell whose table holds the token's section. A
 //! token from one table does not compile against another table's cell.
@@ -466,10 +468,10 @@
 //! # Reading and writing bytes
 //!
 //! [`RegisterFile`] gives the cell a memory-like interface for the host side.
-//! [`read`](RegisterFile::read) copies the bytes at an address into your
-//! buffer. [`write`](RegisterFile::write) checks the bytes, then stores them.
-//! A write is refused, and the table is left untouched, in these cases,
-//! checked in this order:
+//! [`read`](RegisterFile::read) copies the bytes at an address into the
+//! caller's buffer. [`write`](RegisterFile::write) checks the bytes, then
+//! stores them. A write is refused, and the table is left untouched, in these
+//! cases, checked in this order:
 //!
 //! 1. The span goes past the end of the map ([`Error::OutOfRange`]).
 //! 2. The span touches a byte that is not writable, like a read-only field, a
@@ -492,19 +494,19 @@
 //! `max_ratio` later does not check `target` again.
 //!
 //! [`span`](RegisterFile::span) returns a bounds-checked raw pointer to the
-//! bytes at an address, for DMA or for a copy you plan yourself. Reading
+//! bytes at an address, for DMA or for a copy that the caller arranges. Reading
 //! through it is `unsafe`, and its rule is in
 //! [Design choices](#fast-paths-with-a-manual-rule).
 //!
 //! The `_split` methods ([`write_split`](RegisterFile::write_split),
 //! [`stage_split`](RegisterFile::stage_split)) take the source bytes in two
-//! pieces, `head` then `tail`. You get the bytes in two pieces when a message
+//! pieces, `head` then `tail`. The bytes come in two pieces when a message
 //! read out of a ring buffer wraps around the end.
 //! [`check_split`](RegisterFile::check_split) and
 //! [`store_split`](RegisterFile::store_split) are the two halves of
-//! `write_split`, for when you need to do something between the check and the
-//! store. `store_split` is `unsafe`. It stores with fewer instructions than
-//! `write`, and it has a rule you keep yourself (see
+//! `write_split`, for when the caller needs to do something between the check
+//! and the store. `store_split` is `unsafe`. It stores with fewer instructions
+//! than `write`, and it has a rule the caller keeps (see
 //! [Design choices](#fast-paths-with-a-manual-rule)).
 //!
 //! # Staged writes
@@ -517,8 +519,8 @@
 //! effect together.
 //!
 //! A [`Snapshot`] marks a point in the buffer.
-//! [`StagedWrites::revert_to`] drops everything staged after it. That is how
-//! you back out of a message that fails halfway through.
+//! [`StagedWrites::revert_to`] drops everything staged after it. This is the
+//! way to back out of a message that fails halfway through.
 //!
 //! ```
 //! # use control_table::{Block, Error, RegisterFile, StagedWrites, Table, ValidationKind};
@@ -570,7 +572,8 @@
 //! # }
 //! ```
 //!
-//! Each staged write is checked against the table as it is when you stage it.
+//! Each staged write is checked against the table as it is when the write is
+//! staged.
 //! It does not see writes staged before it, and `commit_staged` does not check
 //! again. So two staged writes that each pass a cross-field rule alone can
 //! still break it together.
@@ -583,14 +586,14 @@
 //!
 //! # Write hooks
 //!
-//! A hook is a method on your own trait that gets the new value of a field
-//! after a write. Tag the field with `#[ct_field(hook = method)]` and name the
-//! trait with `#[ct_block(hooks = Trait)]`. Add `hooks = Trait` to the section
-//! and the table that hold the block too.
+//! A hook is a method on a user-defined trait that gets the new value of a
+//! field after a write. Tag the field with `#[ct_field(hook = method)]` and
+//! name the trait with `#[ct_block(hooks = Trait)]`. Add `hooks = Trait` to the
+//! section and the table that hold the block too.
 //!
 //! The crate does not call hooks on its own. After a write or a commit, call
-//! `dispatch_events(addr, len, &mut hooks)` on the cell, or on the plain
-//! table, with the span you wrote. Every hooked field that overlaps the span
+//! `dispatch_events(addr, len, &mut hooks)` on the cell, or on the plain table,
+//! with the span that was written. Every hooked field that overlaps the span
 //! gets its method called with the field's value. The `hooks` example in the
 //! repository has the full setup, and the [`Block`] derive docs have the
 //! attribute details.
@@ -664,7 +667,7 @@
 //! tool. It needs `std` and brings in `serde` and `serde_json`, so leave it
 //! off in the firmware build.
 //!
-//! The export is a few lines in your own crate:
+//! The export is a few lines in the crate that defines the table:
 //!
 //! ```no_run
 //! # #[cfg(feature = "host")]
@@ -705,12 +708,12 @@
 //! # }
 //! ```
 //!
-//! You can put them in an example, a small `bin` target or a test. The crate
-//! has no command line tool for this, because `FIELDS` is a constant of your
-//! table type and the program that reads it has to be built together with
-//! your table. The `export` example in the repository is a full program.
+//! They can go in an example, a small `bin` target or a test. The crate has
+//! no command line tool for this, because `FIELDS` is a constant of the table
+//! type and the program that reads it has to be built together with the
+//! table. The `export` example in the repository is a full program.
 //!
-//! If you check the JSON file in, a test can make sure it stays in step with
+//! When the JSON file is checked in, a test can make sure it stays in step with
 //! the table. `host::check_file` compares the file with a fresh export and
 //! fails with the first line that differs:
 //!
@@ -751,26 +754,26 @@
 //! ```
 //!
 //! The descriptor types derive `Serialize` and `Deserialize`, so they work
-//! with any serde format and not only JSON. You can also add your own keys to
-//! the file, like a model name or a firmware version. Make your own struct
+//! with any serde format and not only JSON. The file can also carry extra
+//! keys, like a model name or a firmware version. To add them, make a struct
 //! with those keys and with `table_size` and `fields` from the
-//! `host::Descriptor`, derive `Serialize` on it (add `serde` to your own
-//! `Cargo.toml` for that) and pass it to `host::to_json`. The reader skips
+//! `host::Descriptor`, derive `Serialize` on it (with `serde` added to the
+//! project's `Cargo.toml`) and pass it to `host::to_json`. The reader skips
 //! keys it does not know, so that file still parses as a plain descriptor.
 //!
 //! In the host tool, `host::Descriptor::parse` reads the file and `field`
-//! finds a field by name. Then `host::decode` turns the bytes you read from
-//! the device into a `host::Value`, and `host::encode` turns a value into the
+//! finds a field by name. Then `host::decode` turns the bytes read from the
+//! device into a `host::Value`, and `host::encode` turns a value into the
 //! bytes to write. Both follow the field's kind. A `Flags` field is read and
 //! written as an unsigned integer, and the descriptor has the flag names.
 //!
 //! # Design choices
 //!
-//! I built this crate for small chips that run a fast control loop. So no
-//! call takes a lock, masks interrupts or waits, and a typed field access
-//! compiles to one load or one store. The rest of this section is the
-//! contract that comes out of that choice. Every safe method on the cell can
-//! be called from any context, interrupt handlers included.
+//! This crate is built for small chips that run a fast control loop. Therefore
+//! no call takes a lock, masks interrupts or waits, and a typed field access
+//! compiles to one load or one store. The rest of this section is the contract
+//! that comes out of that choice. Every safe method on the cell can be called
+//! from any context, interrupt handlers included.
 //!
 //! ## What a reader sees
 //!
@@ -795,10 +798,10 @@
 //! - Hold a reference into a shared table. The cell hands out none, so no
 //!   `&` can point at memory that another context changes.
 //! - Make a second borrow of a plain table while a `&mut` to it is alive, for
-//!   example a write through `share` while you hold the bytes from
-//!   `as_bytes`. The borrow checker refuses it.
-//! - Keep the bytes from `read` across a write. `read` copies them into your
-//!   buffer.
+//!   example a write through `share` while the bytes from `as_bytes` are
+//!   still held. The borrow checker refuses it.
+//! - Keep the bytes from `read` across a write. `read` copies them into the
+//!   caller's buffer.
 //! - Put a byte that is not one of its values into a `bool` or enum field, or
 //!   into an element of a `bool` or enum array. Every safe byte method runs
 //!   the field's rule first, and `set` takes a value of the field's type.
@@ -818,55 +821,54 @@
 //! ## Fast paths with a manual rule
 //!
 //! In a few places Rust's types cannot express a fast path that firmware
-//! needs. There I kept the fast path, marked it `unsafe` and wrote down the
-//! rule. The compiler cannot check these rules for you. This is the full
+//! needs. There the crate keeps the fast path, marks it `unsafe` and
+//! documents the rule. The compiler cannot check these rules. This is the full
 //! list:
 //!
 //! - [`RegisterFile::store_split`] stores bytes without any check, with one
 //!   store per naturally aligned unit of 1, 2 or 4 bytes. That takes fewer
-//!   instructions than the store in `write`, which goes field by field.
-//!   Give it only bytes that passed
-//!   [`check_split`](RegisterFile::check_split) at the same address on the
-//!   same table type and have not changed since. Call it only where a typed
-//!   access of another width cannot overlap one of its stores. A 4-byte store
-//!   can cover two 2-byte fields, and a 1-byte store can cover part of a
+//!   instructions than the store in `write`, which goes field by field. The
+//!   caller passes only bytes that passed
+//!   [`check_split`](RegisterFile::check_split) at the same address on the same
+//!   table type and have not changed since. The caller uses it only where a
+//!   typed access of another width cannot overlap one of its stores. A 4-byte
+//!   store can cover two 2-byte fields, and a 1-byte store can cover part of a
 //!   wider field. On a single-core chip this holds, since each unit is one
 //!   store instruction and an interrupt cannot split an instruction. Rust's
-//!   memory model does not cover this case, so it is a rule about the
-//!   machine.
+//!   memory model does not cover this case, so it is a rule about the machine.
 //! - [`RegisterFile::stage_split_unchecked`] stages bytes without any
 //!   check, for firmware that ran `check_split` on a frame and decides
-//!   afterwards whether to store or to stage it. Give it only bytes that
-//!   passed `check_split` at the same address on the same table type and
+//!   afterwards whether to store or to stage it. The caller passes only bytes
+//!   that passed `check_split` at the same address on the same table type and
 //!   have not changed since.
 //! - The cell's `as_ptr` and [`RegisterMap::base`] return a raw pointer to
-//!   the table. Make a reference into the table, shared or `&mut`, only while
-//!   no other context can touch it, for example before interrupts are on.
-//!   Never store a byte that is not one of the values of its `bool` or enum
-//!   field. Load or store a field that another context can access with one
-//!   access of that field's width, like
+//!   the table. The caller makes a reference into the table, shared or
+//!   `&mut`, only while no other context can touch it, for example before
+//!   interrupts are on. It never stores a byte that is not one of the values
+//!   of its `bool` or enum field. It loads or stores a field that another
+//!   context can access with one access of that field's width, like
 //!   `AtomicU16::from_ptr(p).load(Ordering::Relaxed)`.
-//! - [`RegisterFile::span`] returns a raw pointer to a run of bytes. Read it
-//!   with DMA or with one load per field, and never turn it into a slice while
-//!   a store can happen.
+//! - [`RegisterFile::span`] returns a raw pointer to a run of bytes. The
+//!   caller reads it with DMA or with one load per field, and never turns it
+//!   into a slice while a store can happen.
 //! - [`RegisterMap`], [`HasAllowed`], [`Scalar`] and [`SectionOf`] are
 //!   `unsafe` traits, and so is the hidden `TypeRules` that the `Enum` and
 //!   `Flags` derives implement. The hidden functions `Field::new`, `View::new`,
 //!   `View::new_split`, `View::read_fixed`, `rules::check_cmp` and
 //!   `rules::check_allowed` are `unsafe fn`. The checks and the typed access
 //!   trust what these say. They are for the derives' generated code only, so
-//!   do not implement or call them yourself.
+//!   no other code implements or calls them.
 //!
 //! ## Rules about meaning
 //!
 //! The last rules are about what the values mean. Nothing checks them, and
-//! getting one wrong gives you a wrong value, never undefined behavior.
+//! getting one wrong gives a wrong value, never undefined behavior.
 //!
 //! - When two contexts store the same field, the last store wins.
 //! - `get` followed by `set` is two steps, and a store from another context
-//!   between them is lost. Many small chips have no compare-and-swap, so I
-//!   left out an `update` method. Keep each field's read-modify-write in one
-//!   context, or guard it yourself.
+//!   between them is lost. Many small chips have no compare-and-swap, so the
+//!   crate has no `update` method. The caller keeps each field's
+//!   read-modify-write in one context, or guards it with its own lock.
 //! - A host write that covers part of a 2 or 4 byte field is two steps too.
 //!   `write` loads the field, lays the new bytes over it and stores it whole.
 //! - A compare rule between two fields, like `target <= max`, is checked only
@@ -876,9 +878,10 @@
 //! - A typed `set` runs no host rule. The firmware can set a read-only field,
 //!   or a value past a compare bound.
 //! - A value that spans several fields, like a position and the time it was
-//!   taken, needs your own sequence count or ownership rule.
-//! - The crate calls no hook by itself. Call `dispatch_events` after a write
-//!   or a commit.
+//!   taken, needs a sequence count or an ownership rule that the caller
+//!   provides.
+//! - The crate calls no hook by itself. The caller calls `dispatch_events`
+//!   after a write or a commit.
 //!
 //! ## Limits
 //!
@@ -886,8 +889,9 @@
 //!   rule slots, so an array of them uses one per element. Compare rules have
 //!   their own 255 slots, and each host-writable `Flags` field, or element
 //!   of a `Flags` array, uses one of them. A table that needs more fails the
-//!   build. For a set of flags, use a `Flags` type or one integer field with
-//!   `bits` and not an array of `bool`, since either takes one compare rule.
+//!   build. A set of flags is best held in a `Flags` type or in one integer
+//!   field with `bits`, rather than in an array of `bool`, since either takes
+//!   one compare rule.
 //! - A `Flags` type is 1, 2 or 4 bytes. The `as` option works on `u8`,
 //!   `u16`, `u32`, `i8`, `i16` and `i32` fields and arrays of them.
 //! - The cell needs 32-bit atomic load and store on the target, with
@@ -916,12 +920,12 @@
 //!
 //! - `CONTROL_TABLE_STAGE_DATA_CAP` is the total bytes of staged data
 //!   ([`STAGE_DATA_CAP`], 256 by default). It must hold the largest single
-//!   write you stage.
+//!   staged write.
 //! - `CONTROL_TABLE_STAGE_ENTRY_CAP` is the number of staged writes
 //!   ([`STAGE_ENTRY_CAP`], 16 by default).
 //!
-//! The values are decimal integers. Set them in `.cargo/config.toml` of the
-//! project you build:
+//! The values are decimal integers. They are set in `.cargo/config.toml` of
+//! the project being built:
 //!
 //! ```toml
 //! [env]
@@ -929,8 +933,8 @@
 //! CONTROL_TABLE_STAGE_ENTRY_CAP = "32"
 //! ```
 //!
-//! There is one value per build, shared by every table in it. Keep the data
-//! cap at 65535 or below, since the buffer stores offsets as `u16`.
+//! There is one value per build, shared by every table in it. The data cap
+//! must stay at 65535 or below, since the buffer stores offsets as `u16`.
 //!
 //! # Toolchain
 //!

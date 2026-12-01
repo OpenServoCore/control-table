@@ -815,11 +815,11 @@ pub trait RegisterFile: RegisterMap {
     }
 
     /// Returns a raw pointer to the `len` bytes at `addr`, for DMA or a copy
-    /// you plan yourself.
+    /// that the caller arranges.
     ///
-    /// Reading through it is `unsafe`. Read a field another context can
-    /// store with one load of the field's width or with DMA, and never turn
-    /// the span into a slice while a store can happen.
+    /// Reading through it is `unsafe`. The caller reads a field that another
+    /// context can store with one load of the field's width or with DMA, and
+    /// never turns the span into a slice while a store can happen.
     ///
     /// # Errors
     ///
@@ -866,8 +866,8 @@ pub trait RegisterFile: RegisterMap {
     /// storing anything.
     ///
     /// The rules see `head` and `tail` in place of the live bytes they would
-    /// replace. Pair it with [`store_split`](RegisterFile::store_split) when
-    /// you need to act between the check and the store.
+    /// replace. It pairs with [`store_split`](RegisterFile::store_split) when
+    /// the caller needs to act between the check and the store.
     ///
     /// # Errors
     ///
@@ -885,13 +885,14 @@ pub trait RegisterFile: RegisterMap {
     ///
     /// # Safety
     ///
-    /// - Pass only bytes that passed
+    /// - The caller must pass only bytes that passed
     ///   [`check_split`](RegisterFile::check_split) at this address on this
     ///   table type and have not changed since. Other bytes can put a value
     ///   in a `bool` or enum field that is not one of its values.
-    /// - Call it only where no typed access of another width can overlap
-    ///   one of its stores, which holds on a single core: a 4-byte unit can
-    ///   cover two 2-byte fields, and a 1-byte unit part of a wider field.
+    /// - The caller must call it only where no typed access of another width
+    ///   can overlap one of its stores. This holds on a single core. A 4-byte
+    ///   unit can cover two 2-byte fields, and a 1-byte unit part of a wider
+    ///   field.
     unsafe fn store_split(&self, addr: u16, head: &[u8], tail: &[u8]) {
         if addr as usize + head.len() + tail.len() > Self::SIZE {
             return;
@@ -946,8 +947,9 @@ pub trait RegisterFile: RegisterMap {
     ///
     /// # Safety
     ///
-    /// `head` and `tail` passed [`check_split`](RegisterFile::check_split) at
-    /// `addr` on this table type and have not changed since.
+    /// The caller must make sure that `head` and `tail` passed
+    /// [`check_split`](RegisterFile::check_split) at `addr` on this table type
+    /// and have not changed since.
     unsafe fn stage_split_unchecked(
         &self,
         addr: u16,

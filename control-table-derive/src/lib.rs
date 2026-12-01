@@ -1,11 +1,11 @@
 //! Derive macros for the [control-table](https://github.com/OpenServoCore/control-table) crate.
 //!
-//! Do not depend on this crate directly. `control-table` re-exports the
-//! macros (`Block`, `Enum`, `Section`, `Table`, and `Flags` with its
-//! `bitflags` feature), and the code they generate
-//! refers to `::control_table`. The crate-level docs of `control-table`
-//! explain the model and how the pieces fit together. The docs here are the
-//! reference for each macro's attributes and errors.
+//! This crate is not meant to be a direct dependency. `control-table`
+//! re-exports the macros (`Block`, `Enum`, `Section`, `Table`, and `Flags` with
+//! its `bitflags` feature), and the code they generate refers to
+//! `::control_table`. The crate-level docs of `control-table` explain the model
+//! and how the pieces fit together. The docs here are the reference for each
+//! macro's attributes and errors.
 
 use proc_macro::TokenStream;
 use syn::{DeriveInput, parse_macro_input};
@@ -139,7 +139,7 @@ mod table;
 ///   `&config::addr::limits::MAX_RATIO`. The rule then compares against that
 ///   field's current value, read with this field's width and sign. The other
 ///   field must be one field of the same width, or the `Table` derive fails
-///   the build. I would give both fields the same type.
+///   the build. Both fields are best given the same type.
 ///
 /// More rules:
 ///
@@ -183,7 +183,7 @@ mod table;
 /// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, block_base: u16, hooks: &mut H)`.
 ///   It calls the hook of every hooked field that overlaps
 ///   `[abs_addr, abs_addr + len)`, with the block starting at `block_base`.
-///   The section's `dispatch_events` calls it, so you normally call the
+///   The section's `dispatch_events` calls it, so a caller normally uses the
 ///   one on the cell or the table instead.
 /// - The field address constants, which appear in the section's `addr`
 ///   module, and the field tokens, which appear in its `field` module. Each
@@ -673,11 +673,11 @@ pub fn derive_table(input: TokenStream) -> TokenStream {
 ///
 /// # Requirements
 ///
-/// - The `bitflags` feature of `control-table`, and `bitflags` 2 in your own
-///   `Cargo.toml`.
-/// - The struct that `bitflags!` declares, or a tuple struct of your own with
-///   one integer field (`u8`, `u16`, `u32`, `i8`, `i16` or `i32`) that you
-///   give flags with `bitflags! { impl Name: u8 { ... } }`.
+/// - The `bitflags` feature of `control-table`, and `bitflags` 2 in the
+///   project's own `Cargo.toml`.
+/// - The struct that `bitflags!` declares, or a hand-written tuple struct
+///   with one integer field (`u8`, `u16`, `u32`, `i8`, `i16` or `i32`) that
+///   gets its flags from `bitflags! { impl Name: u8 { ... } }`.
 /// - Bits of 1, 2 or 4 bytes.
 /// - `Copy` and `Clone`, usually in the same derive list. The cell's `get`
 ///   and `set` move the value by copy.

@@ -1,14 +1,14 @@
 # control-table
 
-control-table is a `no_std` register table library for Rust. You lay out the table as plain `#[repr(C)]` structs, and the derive macros turn them into a flat byte map with fixed addresses. A host can then read and write that map by address and length, the way it would talk to a register file on a chip. Your firmware reads and sets the same fields by name.
+control-table is a `no_std` register table library for Rust. A table is laid out as plain `#[repr(C)]` structs, and the derive macros turn them into a flat byte map with fixed addresses. A host can then read and write that map by address and length, the way it would talk to a register file on a chip. The firmware reads and sets the same fields by name.
 
-I built it for [OpenServoCore](https://github.com/OpenServoCore) (OSC), an open smart servo project, where it holds the servo's control table.
+It was built for [OpenServoCore](https://github.com/OpenServoCore) (OSC), an open smart servo project, where it holds the servo's control table.
 
-There are two ways to hold a table. The plain struct works with ordinary borrows, for when one context owns the table or you guard it with your own lock. The generated cell goes in a `static`, and the main loop and interrupt handlers share it without a lock. On the cell, the firmware reads and sets a field with `get` and `set` and a token from the generated `field` module.
+There are two ways to hold a table. The plain struct works with ordinary borrows, for when one context owns the table or the caller guards it with its own lock. The generated cell goes in a `static`, and the main loop and interrupt handlers share it without a lock. On the cell, the firmware reads and sets a field with `get` and `set` and a token from the generated `field` module.
 
-A host write is refused if it goes past the end of the map, touches a read-only byte, or breaks a rule on a field it covers. Writes can also be staged and committed later in one go. The derives also give you an address constant for every field and a descriptor list (name, address, width, kind, bounds) that a host tool can export.
+A host write is refused if it goes past the end of the map, touches a read-only byte, or breaks a rule on a field it covers. Writes can also be staged and committed later in one go. The derives also give an address constant for every field and a descriptor list (name, address, width, kind, bounds) that a host tool can export.
 
-## Adding it to your project
+## Adding it to a project
 
 It is not on crates.io yet, so add it as a git dependency:
 
@@ -17,7 +17,7 @@ It is not on crates.io yet, so add it as a git dependency:
 control-table = { git = "https://github.com/OpenServoCore/control-table" }
 ```
 
-The derive macros come with it. You do not need `control-table-derive` in your `Cargo.toml`.
+The derive macros come with it. `control-table-derive` needs no entry of its own in `Cargo.toml`.
 
 ## Example
 
@@ -93,12 +93,12 @@ The derives check the layout at compile time. A section size that does not match
 These go in `#[ct_field(...)]` on a block field:
 
 - `access = ro` makes the field read-only for the host.
-- `lt`, `le`, `gt`, `ge`, `eq` and `ne` compare the new value with a constant, or with another field when you write `&` and its address constant. That other field must have the same width, or the build fails.
+- `lt`, `le`, `gt`, `ge`, `eq` and `ne` compare the new value with a constant, or with another field, given as `&` and that field's address constant. That other field must have the same width, or the build fails.
 - `within = (lo, hi)` keeps the value between two bounds.
 - `bits = mask` allows only the bits in the mask, and `max_ones = n` limits how many bits are set.
 - `abs` compares absolute values. `off_pair` lets a pair of limits both be 0 to mean off.
 
-A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those. An array of `bool` or of an enum is checked element by element. For a set of flags, I would use a `Flags` type (see the next section) or one integer field with `bits`, and not an array of `bool`.
+A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. These two checks need no attribute. An array of `bool` or of an enum is checked element by element. A set of flags is best held in a `Flags` type (see the next section) or in one integer field with `bits`, rather than in an array of `bool`.
 
 The host's writes run these checks. The firmware's own `set` does not, so the firmware can set a read-only field or a value past a bound.
 
@@ -136,7 +136,7 @@ For a few small values packed into one integer, keep the field the integer and w
 
 ## The host side
 
-With the `host` feature, the `control_table::host` module writes a table's descriptors to a JSON file and reads the file back in a host tool. It needs `std`, so keep it off in the firmware build. The export is a few lines in your own crate, for example in a test or a small `bin` target:
+With the `host` feature, the `control_table::host` module writes a table's descriptors to a JSON file and reads the file back in a host tool. It needs `std`, so the firmware build leaves it off. The export is a few lines in the crate that defines the table, for example in a test or a small `bin` target:
 
 ```rust,ignore
 use control_table::host::{self, Descriptor};
@@ -145,13 +145,13 @@ let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>()))?;
 std::fs::write("regs.json", json)?;
 ```
 
-There is no command line tool for this. `FIELDS` is a constant of your table type, so the program that exports it has to be built together with your table.
+There is no command line tool for this. `FIELDS` is a constant of the table type, so the program that exports it has to be built together with the table.
 
-The host tool reads the file with `Descriptor::parse`, finds a field by name with `field`, and turns bytes into values and back with `decode` and `encode`. `host::check_file` compares a checked-in file with a fresh export, for a test that fails when the file is out of date. The descriptor types derive `Serialize` and `Deserialize`, so you can use another serde format, or put the field list in your own struct with extra keys like a model name.
+The host tool reads the file with `Descriptor::parse`, finds a field by name with `field`, and turns bytes into values and back with `decode` and `encode`. `host::check_file` compares a checked-in file with a fresh export, for a test that fails when the file is out of date. The descriptor types derive `Serialize` and `Deserialize`, so another serde format works too, and the field list can go in a larger struct with extra keys like a model name.
 
 ## Design choices
 
-I built control-table for small chips that run a fast control loop. So no call takes a lock, masks interrupts or waits, and reading or setting a field compiles to one load or one store.
+control-table is built for small chips that run a fast control loop. Therefore no call takes a lock, masks interrupts or waits, and reading or setting a field compiles to one load or one store.
 
 The shared cell moves each field of 1, 2 or 4 bytes with one atomic load or store of the field's own width. So a reader that interrupts a writer, like a bus handler that interrupts the control loop, sees each such field either all old or all new. Two fields can come from different moments, and a field wider than 4 bytes can be seen half written.
 
@@ -165,11 +165,11 @@ Safe code cannot do any of these, because each one could break memory safety:
 
 A compare against another field of a different width fails the build.
 
-In a few places Rust's types cannot express a fast path that firmware needs. There I kept the fast path, marked it `unsafe` and wrote down the rule you have to follow. These are `store_split`, `stage_split_unchecked`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
+In a few places Rust's types cannot express a fast path that firmware needs. There the crate keeps the fast path, marks it `unsafe` and documents the rule the caller has to follow. These are `store_split`, `stage_split_unchecked`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
 
-These are the rules you meet first:
+These are the rules a caller meets first:
 
-- `store_split` takes only bytes that passed `check_split` at the same address on the same table type and have not changed since. Call it only where no typed access of another width can overlap its stores, which holds on a single-core chip.
+- `store_split` takes only bytes that passed `check_split` at the same address on the same table type and have not changed since. The caller uses it only where no typed access of another width can overlap its stores, which holds on a single-core chip.
 - When two contexts store the same field, the last store wins. `get` followed by `set` is two steps, so a store from another context between them is lost.
 - A compare rule like `target <= max` is checked only when `target` is written. Writing a lower `max` later does not check `target` again.
 - A typed `set` runs no host rule.
@@ -181,7 +181,7 @@ The crate docs list every rule, under "Design choices".
 
 Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, flags and bit fields, staged writes with snapshots, write hooks, descriptors, the host side, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
 
-The `control-table/examples` folder has five programs you can run on your computer:
+The `control-table/examples` folder has five programs that run on a desktop computer:
 
 ```sh
 cargo run --example basic
@@ -200,7 +200,7 @@ cargo run --example export --features host
 
 No feature is on by default.
 
-The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DATA_CAP` and `CONTROL_TABLE_STAGE_ENTRY_CAP` environment variables (256 bytes and 16 entries by default). Put them under `[env]` in your `.cargo/config.toml`.
+The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DATA_CAP` and `CONTROL_TABLE_STAGE_ENTRY_CAP` environment variables (256 bytes and 16 entries by default). Put them under `[env]` in `.cargo/config.toml`.
 
 ## Status
 

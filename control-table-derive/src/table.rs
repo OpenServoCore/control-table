@@ -382,10 +382,11 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
             /// Returns a pointer to the table, for DMA or raw access.
             ///
-            /// Access through it is `unsafe`. Make a reference only while no
-            /// other context can touch the table, store only valid values in
-            /// `bool` and enum fields, and load or store a field another
-            /// context can access with one access of the field's width.
+            /// Access through it is `unsafe`. The caller makes a reference only
+            /// while no other context can touch the table, stores only valid
+            /// values in `bool` and enum fields, and loads or stores a field
+            /// that another context can access with one access of the field's
+            /// width.
             pub fn as_ptr(&self) -> *mut #table_ty {
                 self.0.get()
             }
