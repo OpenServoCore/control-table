@@ -134,6 +134,21 @@ pub struct Status {
 
 For a few small values packed into one integer, keep the field the integer and write `#[ct_field(as = Gains)]` on it. `get` and `set` then take and return `Gains`, converted with `From`, and the table, the rules and the host still see the integer. A type from `bitfield-struct` works as it is. The `flags` example has both.
 
+## The host side
+
+With the `host` feature, the `control_table::host` module writes a table's descriptors to a JSON file and reads the file back in a host tool. It needs `std`, so keep it off in the firmware build. The export is a few lines in your own crate, for example in a test or a small `bin` target:
+
+```rust,ignore
+use control_table::host::{self, Descriptor};
+
+let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>()))?;
+std::fs::write("regs.json", json)?;
+```
+
+There is no command line tool for this. `FIELDS` is a constant of your table type, so the program that exports it has to be built together with your table.
+
+The host tool reads the file with `Descriptor::parse`, finds a field by name with `field`, and turns bytes into values and back with `decode` and `encode`. `host::check_file` compares a checked-in file with a fresh export, for a test that fails when the file is out of date. The descriptor types derive `Serialize` and `Deserialize`, so you can use another serde format, or put the field list in your own struct with extra keys like a model name.
+
 ## Design choices
 
 I built control-table for small chips that run a fast control loop. So no call takes a lock, masks interrupts or waits, and reading or setting a field compiles to one load or one store.
@@ -164,21 +179,23 @@ The crate docs list every rule, under "Design choices".
 
 ## Docs
 
-Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, flags and bit fields, staged writes with snapshots, write hooks, descriptors, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
+Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, flags and bit fields, staged writes with snapshots, write hooks, descriptors, the host side, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
 
-The `control-table/examples` folder has four programs you can run on your computer:
+The `control-table/examples` folder has five programs you can run on your computer:
 
 ```sh
 cargo run --example basic
 cargo run --example staged
 cargo run --example hooks
 cargo run --example flags --features bitflags
+cargo run --example export --features host
 ```
 
 ## Features
 
 - `defmt` derives `defmt::Format` for the error types.
 - `bitflags` adds the `Flags` derive, which makes a `bitflags` type a table field.
+- `host` adds the `control_table::host` module, which exports descriptors to JSON, reads them back and codes field values. It needs `std` and brings in `serde` and `serde_json`.
 - `fn-align` (nightly) pins the hot read and write paths to 4-byte function alignment. It is for chips where the time to fetch a function depends on where it starts.
 
 No feature is on by default.
