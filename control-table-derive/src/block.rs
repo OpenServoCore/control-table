@@ -96,6 +96,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     let mut cmp_rules: Vec<TokenStream2> = Vec::new();
     let mut allowed_rules: Vec<TokenStream2> = Vec::new();
+    let mut allowed_counts: Vec<TokenStream2> = Vec::new();
     let mut writable: Vec<TokenStream2> = Vec::new();
     let mut field_descs: Vec<TokenStream2> = Vec::new();
     let mut size_terms: Vec<TokenStream2> = Vec::new();
@@ -169,8 +170,20 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         if !is_ro {
             if let Some(allowed) = auto_enum_allowed(ty) {
+                // One rule per byte: an array's elements are checked one by one.
+                allowed_counts.push(quote!(::core::mem::size_of::<#ty>()));
                 allowed_rules.push(quote! {
-                    ::control_table::rules::AllowedRule { addr: #rel_addr, allowed: #allowed }
+                    {
+                        let mut i = 0;
+                        while i < ::core::mem::size_of::<#ty>() {
+                            out[__n] = ::control_table::rules::AllowedRule {
+                                addr: #rel_addr + i as u16,
+                                allowed: #allowed,
+                            };
+                            __n += 1;
+                            i += 1;
+                        }
+                    }
                 });
             }
 
@@ -261,7 +274,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let n_writable = writable.len();
     let n_fields = field_descs.len();
     let n_cmp = cmp_rules.len();
-    let n_allowed = allowed_rules.len();
+    let n_allowed = quote!(0 #(+ #allowed_counts)*);
+    let allowed_init = if allowed_rules.is_empty() {
+        quote!([])
+    } else {
+        quote!({
+            let mut out =
+                [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
+            let mut __n = 0;
+            #(#allowed_rules)*
+            out
+        })
+    };
     let meta_macro = Ident::new(
         &crate::common::flat_meta_macro_name(struct_ty),
         struct_ty.span(),
@@ -282,7 +306,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 [#(#cmp_rules),*];
             #[doc(hidden)]
             pub const CT_ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] =
-                [#(#allowed_rules),*];
+                #allowed_init;
 
             // Block-relative field descriptors; the Section derive rebases
             // `addr` into table-absolute form.
@@ -583,9 +607,17 @@ fn cmp_op_for_path(path: &Path) -> Option<CmpOp> {
     })
 }
 
-/// Auto enum rule source: `bool` -> `BOOL_ALLOWED`; any non-primitive, non-array
-/// path type -> `<Ty as HasAllowed>::ALLOWED`; primitives and arrays -> none.
+/// Auto enum rule source, from an array's innermost element type: `bool` ->
+/// `BOOL_ALLOWED`; any other non-primitive path type -> `<Ty as
+/// HasAllowed>::ALLOWED`; primitives -> none.
 fn auto_enum_allowed(ty: &Type) -> Option<TokenStream2> {
+    match ty {
+        Type::Array(arr) => return auto_enum_allowed(&arr.elem),
+        // A type passed through a `macro_rules` `$t:ty` arrives grouped.
+        Type::Group(g) => return auto_enum_allowed(&g.elem),
+        Type::Paren(p) => return auto_enum_allowed(&p.elem),
+        _ => {}
+    }
     let Type::Path(tp) = ty else { return None };
     let path = &tp.path;
     if let Some(ident) = path.get_ident() {

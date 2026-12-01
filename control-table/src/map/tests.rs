@@ -45,8 +45,17 @@ static BASIC_SECTIONS: &[SectionMeta] = &[SectionMeta {
 // Every byte writable except byte 3 (read-only, mid-range).
 const BASIC_WRITABLE: &[u32] = &[!(1u32 << 3)];
 
+// Bytes 0..4 one byte each, u16 at 4, 6 and 8, bytes 10 and 11, i32 at 12.
+const BASIC_UNITS: &[u32] = &[0xFFFF_1D5F];
+
+const _: () = crate::rules::assert_rule_units(BASIC_CMP_RULES, BASIC_UNITS);
+
+// Table storage aligned for every unit width.
+#[repr(align(4))]
+struct A4<const N: usize>([u8; N]);
+
 struct Basic {
-    store: UnsafeCell<[u8; BASIC_SIZE]>,
+    store: UnsafeCell<A4<BASIC_SIZE>>,
 }
 
 // SAFETY: tests are single-threaded.
@@ -55,21 +64,23 @@ unsafe impl Sync for Basic {}
 impl Basic {
     fn new(init: [u8; BASIC_SIZE]) -> Self {
         Self {
-            store: UnsafeCell::new(init),
+            store: UnsafeCell::new(A4(init)),
         }
     }
 }
 
-// SAFETY: `base` is the `SIZE`-byte store of the `UnsafeCell`, the rules
-// describe its fields, and no typed access uses another width.
+// SAFETY: `base` is the 4-aligned `SIZE`-byte store of the `UnsafeCell`, the
+// rules describe its fields in whole units of `UNIT_START`, and no typed
+// access uses another width.
 unsafe impl RegisterMap for Basic {
     const SIZE: usize = BASIC_SIZE;
     const WRITABLE: &'static [u32] = BASIC_WRITABLE;
     const SECTIONS: &'static [SectionMeta] = BASIC_SECTIONS;
     const CMP_RULES: &'static [crate::rules::CmpRule] = BASIC_CMP_RULES;
     const ALLOWED_RULES: &'static [crate::rules::AllowedRule] = BASIC_ALLOWED_RULES;
+    const UNIT_START: &'static [u32] = BASIC_UNITS;
     fn base(&self) -> *mut u8 {
-        self.store.get() as *mut u8
+        self.store.get().cast()
     }
 }
 
@@ -227,28 +238,35 @@ fn straddle_high_pending_low_live() {
 
 #[test]
 fn read_fixed_picks_per_path() {
-    // Live 0..8 with the overlay covering 2..6: o1 at 2..4, o2 at 4..6. Spans
-    // chosen to hit each read_fixed path: fully live (both sides), fully
-    // inside o1, inside o2, and every straddle shape.
-    let live: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
-    let o1 = [0xA0, 0xA1];
-    let o2 = [0xB0, 0xB1];
-    // SAFETY: `live` outlives the view and nothing stores to it.
-    let v = unsafe { View::new_split(live.as_ptr(), live.len(), 2, &o1, &o2) };
-    assert_eq!(v.read_fixed(0, 2), Ok([10, 11, 0, 0]));
-    assert_eq!(v.read_fixed(6, 2), Ok([16, 17, 0, 0]));
-    assert_eq!(v.read_fixed(2, 2), Ok([0xA0, 0xA1, 0, 0]));
-    assert_eq!(v.read_fixed(4, 2), Ok([0xB0, 0xB1, 0, 0]));
-    assert_eq!(v.read_fixed(1, 4), Ok([11, 0xA0, 0xA1, 0xB0]));
-    assert_eq!(v.read_fixed(3, 2), Ok([0xA1, 0xB0, 0, 0]));
-    assert_eq!(v.read_fixed(5, 3), Ok([0xB1, 16, 17, 0]));
-    assert_eq!(v.read_fixed(0, 1), Ok([10, 0, 0, 0]));
-    assert_eq!(v.read_fixed(0, 0), Ok([0, 0, 0, 0]));
-    assert_eq!(v.read_fixed(6, 4), Err(Error::OutOfRange));
-    // Empty overlay degenerates to all-live.
-    // SAFETY: as above.
-    let v = unsafe { View::new_split(live.as_ptr(), live.len(), 3, &[], &[]) };
-    assert_eq!(v.read_fixed(2, 4), Ok([12, 13, 14, 15]));
+    // Live 0..12 with the overlay covering 3..9: o1 at 3..6, o2 at 6..9. Each
+    // span is one aligned unit, chosen to hit each read_fixed path: fully
+    // live (both sides), fully inside o1, inside o2, and every straddle shape.
+    let mut live = A4([10u8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    let o1 = [0xA0, 0xA1, 0xA2];
+    let o2 = [0xB0, 0xB1, 0xB2];
+    // SAFETY: `live` outlives the view and nothing else touches it; every
+    // span below is aligned for its width.
+    unsafe {
+        let v = View::new_split(live.0.as_mut_ptr(), 12, 3, &o1, &o2);
+        assert_eq!(v.read_fixed(0, 2), Ok([10, 11, 0, 0]));
+        assert_eq!(v.read_fixed(10, 2), Ok([20, 21, 0, 0]));
+        assert_eq!(v.read_fixed(2, 1), Ok([12, 0, 0, 0]));
+        assert_eq!(v.read_fixed(9, 1), Ok([19, 0, 0, 0]));
+        assert_eq!(v.read_fixed(4, 2), Ok([0xA1, 0xA2, 0, 0]));
+        assert_eq!(v.read_fixed(3, 1), Ok([0xA0, 0, 0, 0]));
+        assert_eq!(v.read_fixed(6, 2), Ok([0xB0, 0xB1, 0, 0]));
+        // Live low byte, overlay high byte, and the reverse.
+        assert_eq!(v.read_fixed(2, 2), Ok([12, 0xA0, 0, 0]));
+        assert_eq!(v.read_fixed(8, 2), Ok([0xB2, 19, 0, 0]));
+        // Across the seam, and an overlay edge inside a 4-byte unit.
+        assert_eq!(v.read_fixed(4, 4), Ok([0xA1, 0xA2, 0xB0, 0xB1]));
+        assert_eq!(v.read_fixed(0, 4), Ok([10, 11, 12, 0xA0]));
+        assert_eq!(v.read_fixed(8, 4), Ok([0xB2, 19, 20, 21]));
+        assert_eq!(v.read_fixed(10, 4), Err(Error::OutOfRange));
+        // Empty overlay degenerates to all-live.
+        let v = View::new_split(live.0.as_mut_ptr(), 12, 3, &[], &[]);
+        assert_eq!(v.read_fixed(4, 4), Ok([14, 15, 16, 17]));
+    }
 }
 
 #[test]

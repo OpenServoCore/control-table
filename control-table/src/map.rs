@@ -22,6 +22,8 @@ use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 /// constants describe those bytes, every `bool` and enum byte the host may
 /// write has its rule, and the hidden unit map names the width every typed
 /// access of each byte uses, each unit aligned for its width at `base`.
+/// Every rule names whole units: each byte an allowed rule checks, and each
+/// field a compare rule reads, is one unit of the rule's width.
 pub unsafe trait RegisterMap {
     /// Size of the register map in bytes.
     const SIZE: usize;
@@ -103,7 +105,10 @@ pub const fn cmp_from<const N: usize>(rules: &[rules::CmpRule]) -> [u8; N] {
 // generated code.
 #[doc(hidden)]
 pub const fn allowed_from<const N: usize>(rules: &[rules::AllowedRule]) -> [u8; N] {
-    assert!(rules.len() <= u8::MAX as usize, "rule index must fit a u8");
+    assert!(
+        rules.len() <= u8::MAX as usize,
+        "more than 255 host-writable bool or enum bytes: each one, array elements included, takes one of the table's 255 allowed rules"
+    );
     let mut i = 1;
     while i < rules.len() {
         assert!(
@@ -167,7 +172,7 @@ pub fn for_each_rule<M: RegisterMap + ?Sized>(
 // wraps at the ring seam (`o2` empty otherwise). What the rule bodies in
 // `rules` read through; public for the derive's generated code and for tests.
 //
-// `read_fixed` dereferences `base`, so `new` / `new_split` are `unsafe`.
+// `read_fixed` loads through `base`, so `new` / `new_split` are `unsafe`.
 #[doc(hidden)]
 pub struct View<'a> {
     base: *const u8,
@@ -183,8 +188,9 @@ impl<'a> View<'a> {
     ///
     /// # Safety
     ///
-    /// `base` points to `size` bytes that stay readable for as long as the
-    /// view, and no store to them races its reads.
+    /// `base` points to `size` bytes that stay valid for reads and writes for
+    /// as long as the view. [`read_fixed`](View::read_fixed) loads them with
+    /// atomic loads, which `AtomicU8::from_ptr` requires of the pointer.
     pub unsafe fn new(
         base: *const u8,
         size: usize,
@@ -217,23 +223,26 @@ impl<'a> View<'a> {
         }
     }
 
-    // Load `[addr, addr+len)` (`len <= 4`) into a `[u8; 4]` as little-endian
-    // bytes, taking each byte from the pending overlay where it falls inside
-    // `[overlay_addr, overlay_addr+o1.len()+o2.len())` and from live storage
-    // otherwise. Returns `OutOfRange` when `[addr, addr+len)` leaves the map.
-    // Bounds-checked once up front; the per-byte picks then need no further
-    // checks. Bytes past `len` in the returned array are zero.
-    //
-    // Rule reads are almost always fully outside the overlay (a compare's
-    // RHS register) or fully inside `o1` (the field being written) - those
-    // take straight byte loads; the per-byte pick pays only on seam splits
-    // and overlay-edge straddles (on flash-resident code the pick chain made
-    // this the write path's hottest function). Outlined: inlining at the
-    // (deduped) rule-body sites gained no speed for more code - the cost is
-    // the loads, not the call.
+    /// Loads the unit `[addr, addr+len)` as little-endian bytes, zero past
+    /// `len`, with the pending overlay laid over the live bytes it covers.
+    /// A unit the overlay misses is one atomic load of `len` bytes, one it
+    /// covers in part is that load with the overlay's bytes laid over it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::OutOfRange`] when the unit leaves the view.
+    ///
+    /// # Safety
+    ///
+    /// `len` is 1, 2 or 4, and `[addr, addr+len)` is one aligned unit of the
+    /// table: `base + addr` is aligned for `len`, and every other access to
+    /// those bytes that can race this one is an atomic access of `len` bytes
+    /// at `addr`.
+    // Outlined: inlining at the rule-body sites gained no speed for more
+    // code, the cost is the loads, not the call.
     #[inline(never)]
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
-    pub fn read_fixed(&self, addr: u16, len: usize) -> Result<[u8; 4], Error> {
+    pub unsafe fn read_fixed(&self, addr: u16, len: usize) -> Result<[u8; 4], Error> {
         let lo = addr as usize;
         let hi = match lo.checked_add(len) {
             Some(h) => h,
@@ -246,37 +255,49 @@ impl<'a> View<'a> {
         let split = o_lo + self.o1.len();
         let o_hi = split + self.o2.len();
         if hi <= o_lo || lo >= o_hi {
-            // SAFETY: `hi <= size` bytes of live storage, readable per the
-            // contract of `new`.
-            return Ok(unsafe { load_le4(self.base.add(lo), len) });
+            // SAFETY: `hi <= size`, and the caller makes `[lo, hi)` one
+            // aligned unit.
+            return Ok(unsafe { load_unit(self.base.add(lo).cast_mut(), len) });
         }
         if lo >= o_lo && hi <= split {
             // SAFETY: `[lo, hi)` lies inside `[o_lo, split)`, so the offset
             // span is in `o1`.
             return Ok(unsafe { load_le4(self.o1.as_ptr().add(lo - o_lo), len) });
         }
-        Ok(self.read_mixed(lo, len, o_lo, split, o_hi))
+        // SAFETY: as the first load.
+        Ok(unsafe { self.read_mixed(lo, len, o_lo, split, o_hi) })
     }
 
-    /// Overlay-edge straddles and seam splits: pick each byte from live
-    /// storage, `o1`, or `o2`. Bounds pre-checked by [`Self::read_fixed`].
+    /// A unit the overlay covers in part, or across the seam: the live unit
+    /// loaded whole, the overlay's bytes laid over it.
+    ///
+    /// # Safety
+    ///
+    /// As [`View::read_fixed`], bounds checked there.
     #[cold]
     #[cfg_attr(feature = "fn-align", rustc_align(4))]
-    fn read_mixed(&self, lo: usize, len: usize, o_lo: usize, split: usize, o_hi: usize) -> [u8; 4] {
-        let mut out = [0u8; 4];
-        for (i, slot) in out.iter_mut().take(len).enumerate() {
-            let a = lo + i;
-            *slot = if a >= o_lo && a < split {
-                // Bounds guaranteed by `a < split = o_lo + o1.len()`; get keeps
-                // the never-panic contract regardless.
-                self.o1.get(a - o_lo).copied().unwrap_or(0)
-            } else if a >= split && a < o_hi {
-                self.o2.get(a - split).copied().unwrap_or(0)
+    unsafe fn read_mixed(
+        &self,
+        lo: usize,
+        len: usize,
+        o_lo: usize,
+        split: usize,
+        o_hi: usize,
+    ) -> [u8; 4] {
+        // SAFETY: forwarded.
+        let mut out = unsafe { load_unit(self.base.add(lo).cast_mut(), len) };
+        let mut a = lo.max(o_lo);
+        let end = (lo + len).min(o_hi);
+        while a < end {
+            let b = if a < split {
+                self.o1.get(a - o_lo)
             } else {
-                // SAFETY: `a < hi <= size` bytes of live storage, readable
-                // per the contract of `new`.
-                unsafe { *self.base.add(a) }
+                self.o2.get(a - split)
             };
+            if let (Some(slot), Some(b)) = (out.get_mut(a - lo), b) {
+                *slot = *b;
+            }
+            a += 1;
         }
         out
     }
@@ -347,15 +368,17 @@ fn validate<M: RegisterMap + ?Sized>(m: &M, addr: u16, o1: &[u8], o2: &[u8]) -> 
         }
     }
 
-    // SAFETY: `RegisterMap` promises `SIZE` readable bytes at `base` for
-    // `&m`. The rule reads of live bytes are plain loads: a typed store from
-    // another context racing one is not covered by this contract.
+    // SAFETY: `RegisterMap` promises `SIZE` bytes at `base` for `&m`, valid
+    // for reads and writes.
     let view = unsafe { View::new_split(m.base() as *const u8, M::SIZE, addr, o1, o2) };
+    // SAFETY (both rules): `RegisterMap` promises every rule names whole
+    // units, and every typed access and every store of the safe byte path
+    // uses those units.
     for_each_rule::<M>(
         lo,
         hi,
-        |r| rules::check_allowed(&view, r.addr, r.allowed),
-        |r| rules::check_cmp(&view, r.addr, r.spec, r.val),
+        |r| unsafe { rules::check_allowed(&view, r.addr, r.allowed) },
+        |r| unsafe { rules::check_cmp(&view, r.addr, r.spec, r.val) },
     )
 }
 

@@ -388,3 +388,27 @@ fn new_zero_initializes() {
     assert!(!v.c);
     assert_eq!(v.d, 0);
 }
+
+// A type passed through a `macro_rules` `$t:ty` reaches the derive grouped.
+macro_rules! typed_block {
+    ($t:ty) => {
+        #[repr(C)]
+        #[derive(Block)]
+        struct Typed {
+            mode: $t,
+            modes: [$t; 2],
+            #[ct_field(access = ro)]
+            ro_modes: [$t; 2],
+            #[ct_field(skip)]
+            spare: $t,
+        }
+    };
+}
+typed_block!(Mode);
+
+#[test]
+fn a_macro_typed_enum_field_has_one_rule_per_byte() {
+    let addrs: Vec<u16> = Typed::CT_ALLOWED_RULES.iter().map(|r| r.addr).collect();
+    assert_eq!(addrs, [0, 1, 2]);
+    assert!(Typed::CT_ALLOWED_RULES.iter().all(|r| r.allowed == [0, 1]));
+}

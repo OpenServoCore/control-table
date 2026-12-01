@@ -455,6 +455,11 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
             #(#base_offset_asserts)*
 
+            ::control_table::rules::assert_rule_units(
+                &#table_ty::CMP_RULES,
+                &#table_ty::UNIT_START_WORDS,
+            );
+
             const EXTENTS: &[(u16, u16)] = &[#(#extents),*];
             let mut i = 0;
             while i < EXTENTS.len() {
