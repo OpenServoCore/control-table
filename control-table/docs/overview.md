@@ -2,7 +2,7 @@ A `no_std` register table, derived from plain `#[repr(C)]` structs.
 
 A register table is a block of memory in a device that a host reads and writes by address and length. This crate also calls it a control table. Each address holds a typed field. Some fields are read-only, some only take certain values, and some writes should wait and be applied together later. This crate builds that table from a few structs and four derive macros. The firmware code reads and sets the fields by name, and the host uses the same bytes by address.
 
-It is built for small chips that run a fast control loop, where the main loop and the interrupt handlers all use the same table. No call takes a lock, and reading or setting a field is one load or one store. The [Design choices](#design-choices) section at the end has the full contract.
+It is built for small chips that run a fast control loop, where the main loop and the interrupt handlers all use the same table. No call takes a lock, and reading or setting a field is one load or one store. The "Design choices" section at the end has the full contract.
 
 # The model
 
@@ -24,7 +24,7 @@ For a table struct `Regs`, the derives generate:
 - `Regs::FIELDS`, a list of [`FieldDesc`] (name, address, width, kind, bounds) that a host tool can export.
 - `const fn new()` on every block, section and table, and on the cell.
 
-[`Enum`] derives the list of valid values for a `#[repr(u8)]` enum, so an enum field refuses any other byte. With the `bitflags` feature, `Flags` makes a `bitflags` type a field, and the host can only set the bits the type defines. [Flags and bit fields](#flags-and-bit-fields) has the details.
+[`Enum`] derives the list of valid values for a `#[repr(u8)]` enum, so an enum field refuses any other byte. With the `bitflags` feature, `Flags` makes a `bitflags` type a field, and the host can only set the bits the type defines. "Flags and bit fields" has the details.
 
 The derives check the layout at compile time. A struct with padding, a section whose size does not match its `size`, or a section whose `base` is not its offset in the table fails the build. Each derive's docs list its attributes and its errors.
 

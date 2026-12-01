@@ -56,7 +56,7 @@ assert_eq!(bytes, [0x02, 0x01]);
 # }
 ```
 
-A token for an array field has [`at`](Field::at), which returns the token of one element, and [`elems`](Field::elems), which walks them all. [`addr`](Field::addr) returns the same address as the field's `addr` constant.
+A token for an array field has [`Field::at`], which returns the token of one element, and [`Field::elems`], which walks them all. [`Field::addr`] returns the same address as the field's `addr` constant.
 
 `get` and `set` take a field of 1, 2 or 4 bytes. Those are the [`Scalar`] types `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32` and `bool`, and every [`Enum`] and `Flags` type. A wider field, like a `u64`, has a token too, but `get` and `set` refuse it at compile time. Such a field is read with the byte methods instead.
 
