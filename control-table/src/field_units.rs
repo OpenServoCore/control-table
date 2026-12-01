@@ -255,13 +255,12 @@ pub(crate) unsafe fn read_fields(base: *mut u8, units: &[u32], lo: usize, dst: &
 /// rest of `dst`.
 #[inline(always)]
 fn copy_part(v: [u8; 4], skip: usize, n: usize, dst: &mut [u8]) -> &mut [u8] {
-    // `skip <= 3`: the shift stays under 32.
-    let b = (u32::from_le_bytes(v) >> (8 * skip)).to_le_bytes();
     let (now, rest) = match dst.split_at_mut_checked(n.min(dst.len())) {
         Some(parts) => parts,
         None => (&mut [][..], &mut [][..]),
     };
-    slice::copy_at_most::<u8, 4>(now, &b);
+    // `skip <= 3`: the shift stays under 32.
+    slice::put_le_bytes(now, u32::from_le_bytes(v) >> (8 * skip));
     rest
 }
 

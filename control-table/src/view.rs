@@ -100,7 +100,7 @@ impl<'a> View<'a> {
             return Ok(unsafe { load_le4(self.o1.as_ptr().add(lo - o_lo), len) });
         }
         // SAFETY: as the first load.
-        Ok(unsafe { self.read_mixed(lo, len, o_lo, split) })
+        Ok(unsafe { self.read_mixed(lo, len, o_lo) })
     }
 
     /// A unit the overlay covers in part, or across the seam: the live unit
@@ -110,17 +110,20 @@ impl<'a> View<'a> {
     ///
     /// As [`View::read_fixed`], bounds checked there.
     #[cold]
-    unsafe fn read_mixed(&self, lo: usize, len: usize, o_lo: usize, split: usize) -> [u8; 4] {
+    unsafe fn read_mixed(&self, lo: usize, len: usize, o_lo: usize) -> [u8; 4] {
         // SAFETY: forwarded.
         let mut out = unsafe { load_atomic(self.base.add(lo).cast_mut(), len) };
-        for (part, at) in [(self.o1, o_lo), (self.o2, split)] {
-            let a = lo.max(at);
-            let n = (lo + len).min(at + part.len()).saturating_sub(a);
-            let dst = out.get_mut(a - lo..).and_then(|d| d.get_mut(..n));
-            let src = part.get(a - at..).and_then(|s| s.get(..n));
-            if let (Some(d), Some(s)) = (dst, src) {
-                d.copy_from_slice(s);
-            }
+        let a = lo.max(o_lo);
+        let skip = a - o_lo;
+        let (head, tail) = match self.o1.get(skip..) {
+            Some(h) => (h, self.o2),
+            None => match self.o2.get(skip - self.o1.len()..) {
+                Some(t) => (&[][..], t),
+                None => return out,
+            },
+        };
+        if let Some(dst) = out.get_mut(a - lo..len) {
+            crate::slice::copy_from_split_at_most::<u8, 4>(dst, head, tail);
         }
         out
     }
@@ -131,11 +134,8 @@ impl<'a> View<'a> {
 /// # Safety
 /// `p` must be valid for `len.min(4)` byte reads.
 unsafe fn load_le4(p: *const u8, len: usize) -> [u8; 4] {
-    let mut out = [0u8; 4];
     // SAFETY: caller guarantees `len.min(4)` readable bytes at `p`.
-    let src = unsafe { core::slice::from_raw_parts(p, len.min(4)) };
-    crate::slice::copy_at_most::<u8, 4>(&mut out, src);
-    out
+    unsafe { crate::slice::read_le_bytes(p, len) }.to_le_bytes()
 }
 
 #[cfg(test)]
