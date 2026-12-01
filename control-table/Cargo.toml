@@ -1,7 +1,7 @@
 [package]
 name        = "control-table"
 version     = "0.1.0"
-description = "A no_std register table: typed fields at fixed addresses with access rules, staged writes and descriptors, derived from plain structs."
+description = "A no_std register table derived from plain structs, shared by a control loop and a host protocol without a lock."
 edition.workspace      = true
 rust-version.workspace = true
 license.workspace      = true

@@ -1,10 +1,12 @@
 # control-table
 
-control-table is a `no_std` register table library for Rust. You lay out the table as plain `#[repr(C)]` structs, and the derive macros turn them into a flat byte map with fixed addresses. A host can then read and write that map by address and length, the way it would talk to a register file on a chip.
+control-table is a `no_std` register table library for Rust. You lay out the table as plain `#[repr(C)]` structs, and the derive macros turn them into a flat byte map with fixed addresses. A host can then read and write that map by address and length, the way it would talk to a register file on a chip. Your firmware reads and sets the same fields by name.
 
 I built it for [OpenServoCore](https://github.com/OpenServoCore) (OSC), an open smart servo project, where it holds the servo's control table.
 
-A write is refused if it goes past the end of the map, touches a read-only byte, or breaks a rule on a field it covers. Writes can also be staged and committed later in one go. The derives also give you an address constant for every field and a descriptor list (name, address, width, kind, bounds) that a host tool can export.
+There are two ways to hold a table. The plain struct works with ordinary borrows, for when one context owns the table or you guard it with your own lock. The generated cell goes in a `static`, and the main loop and interrupt handlers share it without a lock. On the cell, the firmware reads and sets a field with `get` and `set` and a token from the generated `field` module.
+
+A host write is refused if it goes past the end of the map, touches a read-only byte, or breaks a rule on a field it covers. Writes can also be staged and committed later in one go. The derives also give you an address constant for every field and a descriptor list (name, address, width, kind, bounds) that a host tool can export.
 
 ## Adding it to your project
 
@@ -39,7 +41,7 @@ pub struct Limits {
     pub mode: Mode,
 }
 
-// The Table derive finds each section's addresses in a module named after its field.
+// The Table derive finds each section's `addr` and `field` modules in a module named after its field.
 mod config {
     use super::Limits;
     use control_table::Section;
@@ -62,9 +64,10 @@ pub struct Regs {
 fn main() {
     let regs = RegsCell::new();
     let a = addr::config::limits::MAX_RATIO;
+    let f = field::config::limits::MAX_RATIO;
 
     regs.write(a, &[80]).unwrap();
-    assert_eq!(regs.get(field::config::limits::MAX_RATIO), 80);
+    assert_eq!(regs.get(f), 80);
     let too_big = regs.write(a, &[200]);
     assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
     let read_only = regs.write(addr::config::limits::MODEL, &[1, 0]);
@@ -74,11 +77,12 @@ fn main() {
     let mut staged = StagedWrites::new();
     regs.stage(a, &[60], &mut staged).unwrap();
     regs.stage(addr::config::limits::MODE, &[Mode::Run as u8], &mut staged).unwrap();
-    assert_eq!(regs.get(field::config::limits::MAX_RATIO), 80);
+    assert_eq!(regs.get(f), 80);
     regs.commit_staged(&mut staged);
     let mut bytes = [0u8; 2];
     regs.read(a, &mut bytes).unwrap();
     assert_eq!(bytes, [60, 1]);
+    assert_eq!(regs.get(field::config::limits::MODE), Mode::Run);
 }
 ```
 
@@ -89,16 +93,38 @@ The derives check the layout at compile time. A section size that does not match
 These go in `#[ct_field(...)]` on a block field:
 
 - `access = ro` makes the field read-only for the host.
-- `lt`, `le`, `gt`, `ge`, `eq` and `ne` compare the new value with a constant, or with another field when you write `&` and its address constant.
+- `lt`, `le`, `gt`, `ge`, `eq` and `ne` compare the new value with a constant, or with another field when you write `&` and its address constant. That other field must have the same width, or the build fails.
 - `within = (lo, hi)` keeps the value between two bounds.
 - `bits = mask` allows only the bits in the mask, and `max_ones = n` limits how many bits are set.
 - `abs` compares absolute values. `off_pair` lets a pair of limits both be 0 to mean off.
 
-A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those.
+A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those. An array of `bool` or of an enum is checked element by element.
+
+The host's writes run these checks. The firmware's own `set` does not, so the firmware can set a read-only field or a value past a bound.
+
+## Design choices
+
+I built control-table for small chips that run a fast control loop. So no call takes a lock, masks interrupts or waits, and reading or setting a field compiles to one load or one store.
+
+The shared cell moves each field of 1, 2 or 4 bytes with one atomic load or store of the field's own width. So a reader that interrupts a writer, like a bus handler that interrupts the control loop, sees each such field either all old or all new. Two fields can come from different moments, and a field wider than 4 bytes can be seen half written.
+
+The types refuse the mistakes that would break memory safety. Safe code cannot hold a reference into the shared table, keep the bytes from `read` across a write, put a byte that is not one of its values into a `bool` or enum field (array elements included), commit staged writes to another table, use a field token on another table, or describe a layout by hand. A compare against another field of a different width fails the build.
+
+In a few places Rust's types cannot express a fast path that firmware needs. There I kept the fast path, marked it `unsafe` and wrote down the rule you keep. These are `store_split`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
+
+These are the rules you meet first:
+
+- `store_split` takes only bytes that passed `check_split` at the same address on the same table type and have not changed since. Call it only where no typed access of another width can overlap its stores, which holds on a single-core chip.
+- When two contexts store the same field, the last store wins. `get` followed by `set` is two steps, so a store from another context between them is lost.
+- A compare rule like `target <= max` is checked only when `target` is written. Writing a lower `max` later does not check `target` again.
+- A typed `set` runs no host rule.
+- The shared cell needs 32-bit atomic load and store on the target.
+
+The crate docs list every rule, under "Design choices".
 
 ## Docs
 
-Run `cargo doc -p control-table --open`. The crate docs explain the model, staged writes with snapshots, write hooks, descriptors, and the rules for using a table from an interrupt handler. Each derive macro's docs list all of its attributes and errors.
+Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, staged writes with snapshots, write hooks, descriptors, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
 
 The `control-table/examples` folder has three programs you can run on your computer:
 
@@ -112,7 +138,6 @@ cargo run --example hooks
 
 - `defmt` derives `defmt::Format` for the error types.
 - `fn-align` (nightly) pins the hot read and write paths to 4-byte function alignment. It is for chips where the time to fetch a function depends on where it starts.
-- `sync-unsafe-cell` (nightly) implements the typed access traits for `core::cell::SyncUnsafeCell`.
 
 No feature is on by default.
 
@@ -120,7 +145,7 @@ The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DAT
 
 ## Status
 
-This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer. Only the two features marked nightly need a nightly compiler. The compile-error fixtures in `tests/ui` are checked against nightly's wording, so run them there.
+This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui` and `tests/ui_safe` are checked against nightly's wording, so run them there.
 
 ## License
 

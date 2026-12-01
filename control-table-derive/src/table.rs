@@ -214,7 +214,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         "Holds a `{table_ty}` that several contexts share without a lock, for \
          example in a `static`. Read and write fields with `get` and `set` and \
          a token from `field`, or bytes by address through \
-         `control_table::RegisterFile`. No call hands out a reference into the \
+         `control_table::RegisterFile`. No `&self` method hands out a reference into the \
          table."
     );
     let cell_new_doc = format!("Returns a cell holding `{table_ty}::new()`.");
@@ -336,16 +336,16 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
             /// Loads the field `field` names, with one load.
             #[inline(always)]
-            pub fn get<S, T>(&self, field: ::control_table::Field<S, T>) -> T
+            pub fn get<__S, __T>(&self, field: ::control_table::Field<__S, __T>) -> __T
             where
-                S: ::control_table::SectionOf<#table_ty>,
-                T: ::control_table::Scalar,
+                __S: ::control_table::SectionOf<#table_ty>,
+                __T: ::control_table::Scalar,
             {
-                // SAFETY: `S: SectionOf<Table>` puts the token's field, of type
-                // `T`, inside this table, aligned for `T`.
+                // SAFETY: the `SectionOf<Table>` bound puts the token's field
+                // inside this table, aligned for its type.
                 unsafe {
                     ::control_table::map::load_field(
-                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<T>(),
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__T>(),
                     )
                 }
             }
@@ -353,15 +353,15 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             /// Stores `value` in the field `field` names, with one store. It
             /// runs none of the host's checks.
             #[inline(always)]
-            pub fn set<S, T>(&self, field: ::control_table::Field<S, T>, value: T)
+            pub fn set<__S, __T>(&self, field: ::control_table::Field<__S, __T>, value: __T)
             where
-                S: ::control_table::SectionOf<#table_ty>,
-                T: ::control_table::Scalar,
+                __S: ::control_table::SectionOf<#table_ty>,
+                __T: ::control_table::Scalar,
             {
                 // SAFETY: as `get`.
                 unsafe {
                     ::control_table::map::store_field(
-                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<T>(),
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__T>(),
                         value,
                     )
                 }

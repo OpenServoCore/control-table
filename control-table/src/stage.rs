@@ -77,7 +77,7 @@ impl Snapshot {
 /// all. It is plain data with no reference to a table, so you can keep it in a
 /// `static` or on the stack. See [Staged writes](crate#staged-writes).
 ///
-/// `M` is the type of the table it was staged on, usually the generated
+/// `M` is the type of the table it was staged on, the generated
 /// `<Table>Cell`. Only that table type can stage into it and commit it, and
 /// only its `stage` methods add to it, after their checks.
 pub struct StagedWrites<M: ?Sized> {

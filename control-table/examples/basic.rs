@@ -1,4 +1,5 @@
-// The README example: a one-section table, checked writes, a staged write.
+// The README example: a one-section table on a cell, checked host writes,
+// typed reads with field tokens, and a staged write.
 //
 // cargo run --example basic
 
@@ -21,7 +22,8 @@ pub struct Limits {
     pub mode: Mode,
 }
 
-// The Table derive finds each section's addresses in a module named after its field.
+// The Table derive finds each section's `addr` and `field` modules in a module
+// named after its field.
 mod config {
     use super::Limits;
     use control_table::Section;
