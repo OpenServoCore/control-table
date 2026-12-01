@@ -98,9 +98,41 @@ These go in `#[ct_field(...)]` on a block field:
 - `bits = mask` allows only the bits in the mask, and `max_ones = n` limits how many bits are set.
 - `abs` compares absolute values. `off_pair` lets a pair of limits both be 0 to mean off.
 
-A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those. An array of `bool` or of an enum is checked element by element. For a set of flags, I would use one integer field with `bits` and not an array of `bool`.
+A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those. An array of `bool` or of an enum is checked element by element. For a set of flags, I would use a `Flags` type (see the next section) or one integer field with `bits`, and not an array of `bool`.
 
 The host's writes run these checks. The firmware's own `set` does not, so the firmware can set a read-only field or a value past a bound.
+
+## Flags and bit fields
+
+With the `bitflags` feature on, a type from the [bitflags](https://crates.io/crates/bitflags) crate can be a field. Put `Flags` in the derive list inside `bitflags!`:
+
+```rust
+use bitflags::bitflags;
+use control_table::{Block, Flags};
+
+bitflags! {
+    #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+    pub struct Fault: u8 {
+        const OVER_CURRENT = 1 << 0;
+        const OVER_TEMP = 1 << 1;
+        const STALL = 1 << 2;
+    }
+}
+
+#[repr(C)]
+#[derive(Block)]
+pub struct Status {
+    // Set by the firmware. A host tool gets the flag names from the descriptor.
+    #[ct_field(access = ro)]
+    pub fault: Fault,
+    // A host write that sets bit 3 or above is refused.
+    pub fault_mask: Fault,
+}
+```
+
+`get` returns a `Fault` and `set` takes one, with one load or one store. A writable field refuses any bit the type does not define, and a read-only one has no rule at all.
+
+For a few small values packed into one integer, keep the field the integer and write `#[ct_field(as = Gains)]` on it. `get` and `set` then take and return `Gains`, converted with `From`, and the table, the rules and the host still see the integer. A type from `bitfield-struct` works as it is. The `flags` example has both.
 
 ## Design choices
 
@@ -132,19 +164,21 @@ The crate docs list every rule, under "Design choices".
 
 ## Docs
 
-Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, staged writes with snapshots, write hooks, descriptors, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
+Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, flags and bit fields, staged writes with snapshots, write hooks, descriptors, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
 
-The `control-table/examples` folder has three programs you can run on your computer:
+The `control-table/examples` folder has four programs you can run on your computer:
 
 ```sh
 cargo run --example basic
 cargo run --example staged
 cargo run --example hooks
+cargo run --example flags --features bitflags
 ```
 
 ## Features
 
 - `defmt` derives `defmt::Format` for the error types.
+- `bitflags` adds the `Flags` derive, which makes a `bitflags` type a table field.
 - `fn-align` (nightly) pins the hot read and write paths to 4-byte function alignment. It is for chips where the time to fetch a function depends on where it starts.
 
 No feature is on by default.
@@ -153,7 +187,7 @@ The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DAT
 
 ## Status
 
-This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui` and `tests/ui_safe` are checked against nightly's wording, so run them there, with the `rust-src` component installed.
+This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui`, `tests/ui_safe` and `tests/ui_flags` are checked against nightly's wording, so run them there, with the `rust-src` component installed.
 
 ## License
 
