@@ -45,6 +45,6 @@ assert_eq!(regs.config.limits.max_ratio, 80);
 # }
 ```
 
-The **shared cell** is `RegsCell`. Use it when the main loop and interrupt handlers use the same table without a lock. Put it in a `static`. Every method takes `&self`, and no method hands out a reference into the table. The firmware reads and sets fields with `get` and `set`, and the host side goes through the byte methods. [What a reader sees](#what-a-reader-sees) explains what a context that interrupts another one gets.
+The **shared cell** is `RegsCell`. Use it when the main loop and interrupt handlers use the same table without a lock. Put it in a `static`. Every method takes `&self`, and no method hands out a reference into the table. The firmware reads and sets fields with `get` and `set`, and the host side goes through the byte methods. "What a reader sees" explains what a context that interrupts another one gets.
 
 A table can move between the two. `RegsCell::from_table` wraps a plain table in a cell, `into_inner` takes it back out, and `get_mut` borrows the plain table through a `&mut RegsCell`.

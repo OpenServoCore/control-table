@@ -63,7 +63,7 @@ pub mod __private {
     pub use crate::view::View;
 }
 
-// The README has a `Flags` example, so its code needs the feature.
-#[cfg(all(doctest, feature = "bitflags"))]
+// The README's example is checked as a doctest.
+#[cfg(doctest)]
 #[doc = include_str!("../../README.md")]
 struct ReadmeDoctests;
