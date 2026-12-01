@@ -260,12 +260,6 @@ fn the_cell_dispatches_hooks_without_a_table_reference() {
     assert_eq!(seen.0, Some(3));
 }
 
-#[test]
-fn the_layout_constants_stay_on_the_cell() {
-    assert_eq!(<RegsCell as RegisterMap>::SIZE, 24);
-    assert_eq!(<RegsCell as RegisterMap>::SECTIONS.len(), 1);
-}
-
 /// Two writers and a reader on one cell, all safe code. Each field of up to
 /// 4 bytes reads all-old or all-new, and a bool or enum byte is always one of
 /// its values. Miri and the thread sanitizer check the same run for a data

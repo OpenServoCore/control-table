@@ -1,16 +1,20 @@
+//! What the Block derive builds from a struct: the writable spans, the
+//! rules, the field descriptors and `new()`. The lists are read through the
+//! hidden `BlockLayout` trait, the same way the Section derive reads them.
+
+use control_table::__private::BlockLayout;
 use control_table::descriptor::{EnumVariant, FieldKind};
 use control_table::{Block, Enum, Error, RegisterFile, Table, ValidationKind};
 use core::mem::{offset_of, size_of};
 
 #[repr(u8)]
-#[derive(Copy, Clone, Enum)]
+#[derive(Copy, Clone, PartialEq, Debug, Enum)]
 enum Mode {
     Stop = 0,
     Go = 1,
 }
 
-// Field order keeps the struct dense (no repr(C) padding) so the derive's
-// zero-padding const assert accepts it.
+// The field order leaves no padding.
 #[repr(C)]
 #[derive(Block)]
 struct Basic {
@@ -22,16 +26,9 @@ struct Basic {
 }
 
 #[test]
-fn ct_size_tracks_struct_size() {
-    assert_eq!(Basic::CT_SIZE, size_of::<Basic>() as u16);
-    assert_eq!(Basic::CT_SIZE, 6);
-}
-
-#[test]
 fn writable_covers_every_rw_field() {
-    let w = Basic::CT_WRITABLE;
     assert_eq!(
-        w,
+        Basic::WRITABLE,
         [
             (offset_of!(Basic, b) as u16, 2),
             (offset_of!(Basic, a) as u16, 1),
@@ -43,8 +40,8 @@ fn writable_covers_every_rw_field() {
 }
 
 #[test]
-fn ct_fields_carry_name_addr_width_writable_and_kind() {
-    let f = Basic::CT_FIELDS;
+fn fields_carry_name_addr_width_writable_and_kind() {
+    let f = Basic::FIELDS;
     // Every kept field, in declaration order.
     assert_eq!(f.len(), 5);
 
@@ -83,9 +80,8 @@ fn ct_fields_carry_name_addr_width_writable_and_kind() {
 }
 
 #[test]
-fn ct_fields_int_kind_and_ro_flag() {
-    // Access block: ro fields keep a descriptor but export writable = false.
-    let f = Access::CT_FIELDS;
+fn a_read_only_field_keeps_its_descriptor() {
+    let f = Access::FIELDS;
     let ro = f.iter().find(|d| d.name == "ro_field").unwrap();
     assert!(!ro.writable);
     assert_eq!(ro.kind, FieldKind::UInt);
@@ -93,17 +89,14 @@ fn ct_fields_int_kind_and_ro_flag() {
     assert!(rw.writable);
 }
 
-// Behavioral coverage of the generated `ct_check`: enum, an immediate compare, a
-// signed abs compare, a cross-field register compare, and mask-driven ro
-// rejection - the write-outcome facts the old structural `CT_RULES` assertions
-// encoded. `target < &checks::CEILING` is an in-table register reference (same
-// shape the derive emits) so `read_fixed` stays in bounds.
+// One field per kind of check: a constant bound, an `abs` bound, a bound that
+// is another field, a `bool`, and a read-only field.
 #[repr(C)]
 #[derive(Block)]
 pub struct Checks {
     #[ct_field(le = 100u8)]
     ratio: u8,
-    #[ct_field(ge = -5i8, le = 5i8, abs)]
+    #[ct_field(le = 5i8, abs)]
     trim: i8,
     ceiling: u8,
     #[ct_field(lt = &bt::addr::checks::CEILING)]
@@ -133,14 +126,14 @@ struct Bt {
 }
 
 #[test]
-fn ct_check_write_outcomes() {
+fn a_host_write_runs_each_kind_of_check() {
     use bt::addr::checks as a;
 
     let t = BtCell::new();
     // Seed the ceiling used by the register compare.
     t.write(a::CEILING, &[50]).unwrap();
 
-    // enum: good then bad.
+    // bool: 0 and 1 only.
     assert!(t.write(a::FLAG, &[1]).is_ok());
     assert_eq!(
         t.write(a::FLAG, &[2]),
@@ -154,8 +147,14 @@ fn ct_check_write_outcomes() {
         Err(Error::ValidationError(ValidationKind::Compare))
     );
 
-    // signed abs compare: |trim| <= 5. -5 (0xFB) passes, -6 (0xFA) fails.
+    // signed abs compare: |trim| <= 5. 0 and -5 (0xFB) pass, -6 (0xFA) and
+    // 6 fail.
+    assert!(t.write(a::TRIM, &[0]).is_ok());
     assert!(t.write(a::TRIM, &[0xFB]).is_ok());
+    assert_eq!(
+        t.write(a::TRIM, &[6]),
+        Err(Error::ValidationError(ValidationKind::Compare))
+    );
     assert_eq!(
         t.write(a::TRIM, &[0xFA]),
         Err(Error::ValidationError(ValidationKind::Compare))
@@ -221,12 +220,13 @@ mod off_pair {
         assert_eq!(t.write(a::LO, &pair(0, 180)), refused);
         assert_eq!(t.write(a::LO, &pair(120, 0)), refused);
         assert_eq!(t.write(a::LO, &pair(180, 120)), refused);
-        // one side to 0 alone: its partner is live and nonzero, so the rules
+        // One side to 0 alone: its partner is not 0, so the rules still
+        // apply.
         assert_eq!(t.write(a::LO, &pair(120, 180)), Ok(()));
         assert_eq!(t.write(a::LO, &0i16.to_le_bytes()), refused);
         assert_eq!(t.write(a::HI, &0i16.to_le_bytes()), refused);
         assert!(
-            Span::CT_CMP_RULES
+            <Span as control_table::__private::BlockLayout>::CMP_RULES
                 .iter()
                 .all(|r| r.spec & control_table::__private::SPEC_OFF_PAIR != 0)
         );
@@ -234,10 +234,10 @@ mod off_pair {
 }
 
 #[test]
-fn ct_fields_fold_immediate_bounds_only() {
-    // ratio le=100 -> max Some(100); trim abs -> both None; target register
-    // RHS -> both None.
-    let f = Checks::CT_FIELDS;
+fn only_constant_bounds_reach_the_descriptor() {
+    // ratio le = 100 gives max 100. An `abs` bound and a bound that is
+    // another field give none.
+    let f = Checks::FIELDS;
     let ratio = f.iter().find(|d| d.name == "ratio").unwrap();
     assert_eq!(ratio.min, None);
     assert_eq!(ratio.max, Some(100));
@@ -255,9 +255,8 @@ struct Exclusive {
 }
 
 #[test]
-fn ct_fields_exclusive_bounds_fold_inclusive() {
-    // gt/lt shift by +/-1 into inclusive min/max.
-    let f = Exclusive::CT_FIELDS;
+fn exclusive_bounds_become_inclusive_in_the_descriptor() {
+    let f = Exclusive::FIELDS;
     assert_eq!(f[0].name, "span");
     assert_eq!(f[0].kind, FieldKind::Int);
     assert_eq!(f[0].min, Some(4));
@@ -276,15 +275,15 @@ struct Within {
 
 #[test]
 fn within_is_one_rule_with_its_pair_bounds() {
-    // One OP_IN rule per clause; the descriptor folds it as its ge + le pair,
-    // a register side exporting None.
-    let r = Within::CT_CMP_RULES;
+    // One rule per `within`. The descriptor takes it as its ge + le pair, and
+    // a side that is another field gives no bound.
+    let r = Within::CMP_RULES;
     assert_eq!(r.len(), 2);
     assert!(
         r.iter()
             .all(|r| (r.spec >> 8) as u8 == control_table::__private::OP_IN)
     );
-    let f = Within::CT_FIELDS;
+    let f = Within::FIELDS;
     assert_eq!((f[0].min, f[0].max), (Some(2), Some(9)));
     assert_eq!((f[2].min, f[2].max), (None, Some(9)));
 }
@@ -303,18 +302,20 @@ struct Access {
 }
 
 #[test]
-fn ro_and_skip_excluded_from_writable_and_rules() {
-    // ro (incl. ro bool) and skip fields never enter the writable mask.
+fn read_only_and_skipped_fields_are_not_writable_and_carry_no_rule() {
     assert_eq!(
-        Access::CT_WRITABLE,
+        Access::WRITABLE,
         [
             (offset_of!(Access, rw_field) as u16, 2),
             (offset_of!(Access, tail) as u16, 1),
         ]
     );
-    // skip field still counts toward layout size.
-    assert_eq!(Access::CT_SIZE, size_of::<Access>() as u16);
-    assert_eq!(Access::CT_SIZE, 8);
+    // The read-only `bool` needs no rule: the host cannot write it.
+    assert!(Access::ALLOWED_RULES.is_empty());
+    assert!(Access::CMP_RULES.is_empty());
+    // A skipped field has no descriptor and still takes its bytes.
+    assert!(Access::FIELDS.iter().all(|d| d.name != "_rsvd"));
+    assert_eq!(size_of::<Access>(), 8);
 }
 
 trait MyHooks {
@@ -359,34 +360,14 @@ fn hook_fires_only_when_write_window_overlaps_field() {
     assert_eq!(rebased.last, Some(7));
 }
 
-#[repr(C)]
-#[derive(Block)]
-struct Dense {
-    w: u32,
-    h: u16,
-    a: u8,
-    b: u8,
-}
-
-#[test]
-fn zero_padding_assert_accepts_dense_struct() {
-    // Compiling this struct at all proves the const assert passed.
-    assert_eq!(Dense::CT_SIZE, size_of::<Dense>() as u16);
-    assert_eq!(Dense::CT_SIZE, 8);
-    let sum: u16 = Dense::CT_WRITABLE.iter().map(|(_, len)| len).sum();
-    assert_eq!(sum, Dense::CT_SIZE);
-}
-
-// `new()` zero-initializes every field (enum/bool included) in const context.
+// `new()` is a `const fn`.
 const _: Basic = Basic::new();
 
 #[test]
-fn new_zero_initializes() {
+fn new_starts_every_field_at_zero_and_an_enum_at_its_first_variant() {
     let v = Basic::new();
-    assert_eq!(v.a, 0);
-    assert_eq!(v.b, 0);
-    assert!(!v.c);
-    assert_eq!(v.d, 0);
+    assert_eq!((v.a, v.b, v.c, v.d), (0, 0, false, 0));
+    assert_eq!(v.mode, Mode::Stop);
 }
 
 // A type passed through a `macro_rules` `$t:ty` reaches the derive grouped.
@@ -408,7 +389,7 @@ typed_block!(Mode);
 
 #[test]
 fn a_macro_typed_enum_field_has_one_rule_per_byte() {
-    let addrs: Vec<u16> = Typed::CT_ALLOWED_RULES.iter().map(|r| r.addr).collect();
+    let addrs: Vec<u16> = Typed::ALLOWED_RULES.iter().map(|r| r.addr).collect();
     assert_eq!(addrs, [0, 1, 2]);
-    assert!(Typed::CT_ALLOWED_RULES.iter().all(|r| r.allowed == [0, 1]));
+    assert!(Typed::ALLOWED_RULES.iter().all(|r| r.allowed == [0, 1]));
 }

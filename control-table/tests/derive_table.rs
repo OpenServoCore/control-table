@@ -117,15 +117,14 @@ fn addr_consts_are_base_plus_offset() {
 
 #[test]
 fn section_base_and_size_consts() {
-    assert_eq!(Config::BASE, 0x0000);
-    assert_eq!(Config::SECTION_SIZE, 12);
-    assert_eq!(Control::BASE, 0x000C);
-    assert_eq!(Control::SECTION_SIZE, 4);
+    assert_eq!((Config::BASE, Config::SIZE), (0x0000, 12));
+    assert_eq!((Control::BASE, Control::SIZE), (0x000C, 4));
+    assert_eq!(<TableCell as RegisterMap>::SIZE, 24);
 }
 
 #[test]
-fn writable_words_track_ro_rw_and_reserved() {
-    let words = Table::WRITABLE_WORDS;
+fn the_writable_bits_follow_read_only_fields_and_reserved_bytes() {
+    let words = <TableCell as RegisterMap>::WRITABLE;
     assert_eq!(words.len(), 24usize.div_ceil(32));
 
     let bit = |a: u16| (words[a as usize / 32] >> (a as usize % 32)) & 1 == 1;
@@ -144,31 +143,8 @@ fn writable_words_track_ro_rw_and_reserved() {
     assert!(!bit(20)); // table-level _rsvd
 }
 
-#[test]
-fn sections_metadata_exposed_through_register_map() {
-    let secs = <TableCell as RegisterMap>::SECTIONS;
-    assert_eq!(secs.len(), 2);
-
-    assert_eq!(secs[0].base, Config::BASE);
-    assert_eq!(secs[0].size, Config::SECTION_SIZE);
-
-    assert_eq!(secs[1].base, Control::BASE);
-    assert_eq!(secs[1].size, Control::SECTION_SIZE);
-
-    assert_eq!(<TableCell as RegisterMap>::SIZE, 24);
-}
-
 fn fresh() -> TableCell {
     TableCell::new()
-}
-
-#[test]
-fn read_round_trips_written_bytes() {
-    let t = fresh();
-    t.write(addr::config::ident::ID, &[0x42]).unwrap();
-    let mut got = [0u8; 1];
-    t.read(addr::config::ident::ID, &mut got).unwrap();
-    assert_eq!(got, [0x42]);
 }
 
 #[test]

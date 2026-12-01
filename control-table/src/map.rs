@@ -7,7 +7,7 @@ use crate::view::View;
 // Hand-implemented in this crate's tests; the Table derive implements it for
 // the generated cell.
 /// The layout of a register map. That is its size, which bytes the host may
-/// write, its sections and its rules.
+/// write and its rules.
 ///
 /// The [`Table`](crate::Table) derive implements this for the generated
 /// `<Table>Cell`, and every `RegisterMap` gets the byte methods of
@@ -31,8 +31,6 @@ pub unsafe trait RegisterMap {
     /// `i / 32` is set when byte `i` is writable. The length is
     /// `SIZE.div_ceil(32)`.
     const WRITABLE: &'static [u32];
-    /// The table's sections, sorted by base address, not overlapping.
-    const SECTIONS: &'static [SectionMeta];
     // Every compare rule, address-ordered (table-absolute addresses).
     #[doc(hidden)]
     const CMP_RULES: &'static [rules::CmpRule] = &[];
@@ -60,14 +58,6 @@ pub unsafe trait RegisterMap {
     /// no other context can touch the table, and access a field another
     /// context stores with one load or store of the field's width.
     fn base(&self) -> *mut u8;
-}
-
-/// Where one section sits in the register map. See [`RegisterMap::SECTIONS`].
-pub struct SectionMeta {
-    /// Address of the section's first byte.
-    pub base: u16,
-    /// Size of the section in bytes, from `#[ct_section(size = ...)]`.
-    pub size: u16,
 }
 
 /// Validate `[addr, addr+o1.len()+o2.len())` against the flat map: bounds ->

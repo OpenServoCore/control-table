@@ -103,8 +103,8 @@ mod table;
 /// - Each field is an integer (`u8` to `u128`, `i8` to `i128`, `usize`,
 ///   `isize`), `f32`, `f64`, `bool`, a type with `#[derive(Enum)]` or
 ///   `#[derive(Flags)]`, or an array of those.
-/// - The struct name is unique in the crate. The derive defines a hidden
-///   `#[macro_export]` macro named after the crate and the struct.
+/// - The block and the section that holds it are in the same crate. They can
+///   be in different modules and in any order.
 ///
 /// Every field that is not skipped gets an address constant and a field
 /// token. The cell's `get`
@@ -175,7 +175,6 @@ mod table;
 ///
 /// # What it generates
 ///
-/// - `const CT_SIZE: u16`, the size of the block in bytes.
 /// - `const fn new()`. Integers start at 0, `bool` at `false`, floats at
 ///   0.0 and arrays element by element. An `Enum` type starts at its
 ///   `#[default]` variant, or its first one, and a `Flags` type starts
@@ -191,12 +190,11 @@ mod table;
 ///   `Field<Section, F>`, where `F` is the field's type. A field with
 ///   `as = Type` gets a `Field<Section, Type, F>`. A skipped field gets
 ///   neither.
-/// - Hidden items that the other derives use. These are the constants
-///   `CT_WRITABLE`, `CT_CMP_RULES`, `CT_ALLOWED_RULES`, `CT_FIELDS` and
-///   `CT_UNITS`, one `control_table::FieldType` impl per field and one
-///   `control_table::FieldRepr` impl per `as` field, an
+/// - Hidden items that the other derives use. These are an impl of a hidden
+///   layout trait, one hidden trait impl per field for its type, an
 ///   `unsafe fn ct_dispatch_shared` for the cell's `dispatch_events`, and a
-///   macro that the `Section` derive reads.
+///   macro with the struct's name that the `Section` derive reads. The macro
+///   is not exported from the crate.
 ///
 /// # Compile errors
 ///
@@ -348,7 +346,7 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 ///
 /// fn main() {
 ///     assert_eq!(config::Config::BASE, 0);
-///     assert_eq!(config::Config::SECTION_SIZE, 16);
+///     assert_eq!(config::Config::SIZE, 16);
 ///     assert_eq!(config::addr::ident::ID, 2);
 ///     assert_eq!(addr::config::ident::ID, 2);
 ///     assert_eq!(field::config::ident::ID.addr(), 2);
@@ -358,15 +356,15 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// # Requirements
 ///
 /// - A struct with named fields and `#[repr(C)]`.
-/// - Each field is a type with `#[derive(Block)]`, written as a plain path,
-///   or is marked `#[ct_section(skip)]`.
+/// - Each field is a type with `#[derive(Block)]`, written as a plain path
+///   like `Ident` or `blocks::Ident`, or is marked `#[ct_section(skip)]`.
 /// - No padding, and the struct size equals `size`.
 /// - The section is in its own module, named after the table field that holds
 ///   it and reachable from the table's module. The derive puts an `addr`
 ///   and a `field` module next to the struct, and the `Table` derive
 ///   re-exports them from there.
-/// - Each block type is in scope in that module by its bare name, for
-///   example through `use super::Ident;`.
+/// - Each block is in the same crate as the section, in any module and in
+///   any order.
 ///
 /// # Section attribute `#[ct_section(...)]`
 ///
@@ -383,7 +381,7 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 ///
 /// # What it generates
 ///
-/// - `const BASE: u16` and `const SECTION_SIZE: u16`, from the attribute.
+/// - `const BASE: u16` and `const SIZE: u16`, from the attribute.
 /// - `const fn new()`, which calls `new()` on each block.
 /// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`,
 ///   which forwards to each block. The table's `dispatch_events` calls it.
@@ -393,8 +391,8 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// - `pub mod field` next to the struct, laid out the same way, with one
 ///   `control_table::Field` token per field, like `config::field::ident::ID`.
 ///   A token works on the cell of every table that holds this section.
-/// - Hidden items that the `Table` derive reads, the constants named
-///   `CT_*_ABS` and an `unsafe fn ct_dispatch_shared` for the cell's
+/// - Hidden items that the `Table` derive reads, an impl of a hidden layout
+///   trait and an `unsafe fn ct_dispatch_shared` for the cell's
 ///   `dispatch_events`.
 ///
 /// # Compile errors
@@ -404,9 +402,10 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// - The type is not a struct with named fields.
 /// - `base` or `size` is missing, or a key is unknown.
 /// - The struct size is not `size` ("Section struct size does not equal its
-///   declared section budget").
+///   `size`").
 /// - The struct has padding.
-/// - A field type is not a plain path, or is not a `Block`.
+/// - A field type is not a plain path, or is not a `Block` (E0277, "`Plain`
+///   is not a block").
 #[proc_macro_derive(Section, attributes(ct_section))]
 pub fn derive_section(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -553,8 +552,6 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 ///   same way, like `field::config::ident::ID`.
 /// - An `unsafe impl SectionOf<Regs>` for each section type, after the
 ///   build checks that the section sits at its `base`.
-/// - Hidden constants (`WRITABLE_WORDS`, `UNIT_START_WORDS`, the rule
-///   arrays) that the `RegisterMap` impl uses.
 ///
 /// # Compile errors
 ///
@@ -563,8 +560,9 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 /// - The type is not a struct with named fields.
 /// - `size` is missing, or a key is unknown.
 /// - The struct size is not `size` ("Table struct size does not equal its
-///   declared size"), or the struct has padding ("Table struct has repr(C)
+///   `size`"), or the struct has padding ("Table struct has repr(C)
 ///   padding").
+/// - A field type is not a `Section` (E0277, "`Config` is not a section").
 /// - A section's `base` is not its offset ("section base must equal its byte
 ///   offset in the table").
 /// - A section goes past the end of the table ("section extends past the

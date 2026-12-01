@@ -141,11 +141,11 @@
 //! - Put each section struct in its own module, named after the table field
 //!   that holds it, next to the table. The Table derive re-exports
 //!   `<field>::addr` and `<field>::field` from there.
-//! - In a section's module, bring each block type into scope by its bare name
-//!   (`use super::Limits;`).
-//! - Give every block struct a name that is unique in its crate. Each block
-//!   defines a hidden `#[macro_export]` macro named after the crate and the
-//!   block, and two blocks with the same name clash.
+//! - A block can be anywhere in the same crate as its section, in any order.
+//!   A section names a block type by a plain path, like `Limits` or
+//!   `blocks::Limits`.
+//! - Put one table in a module. The Table derive adds an `addr` and a `field`
+//!   module next to it.
 //! - Addresses are `u16`, so a table holds at most 65535 bytes.
 //!
 //! A block field can be an integer (`u8` to `u128`, `i8` to `i128`, `usize`,
@@ -936,9 +936,11 @@ mod error;
 mod field;
 #[cfg(feature = "host")]
 pub mod host;
+// The hidden modules hold what `__private` re-exports, so their items stay
+// out of the docs.
+#[doc(hidden)]
+mod layout;
 mod map;
-// The next three hold what `__private` re-exports, so their items stay out of
-// the docs.
 #[doc(hidden)]
 mod rules;
 mod stage;
@@ -960,7 +962,7 @@ pub use control_table_derive::Flags;
 pub use control_table_derive::{Block, Enum, Section, Table};
 
 pub use descriptor::{EnumVariant, FieldDesc, FieldKind, FlagDesc};
-pub use map::{RegisterFile, RegisterMap, SectionMeta};
+pub use map::{RegisterFile, RegisterMap};
 
 // What the derives' generated code calls. None of it is public API: it can
 // change in any release, and only code the derives write may use it.
@@ -969,6 +971,7 @@ pub mod __private {
     pub use crate::field::{BOOL_ALLOWED, FieldRepr, FieldType, TypeRules};
     #[cfg(feature = "bitflags")]
     pub use crate::flags::*;
+    pub use crate::layout::{BlockLayout, SectionLayout};
     pub use crate::rules::*;
     pub use crate::units::{load_field, store_field, unit_width};
     pub use crate::view::View;

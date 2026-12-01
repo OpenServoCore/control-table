@@ -1,6 +1,6 @@
 use super::*;
 use crate::Error;
-use crate::map::{RegisterFile, RegisterMap, SectionMeta};
+use crate::map::{RegisterFile, RegisterMap};
 use crate::stage::StagedWrites;
 use core::cell::UnsafeCell;
 use std::vec::Vec;
@@ -107,7 +107,6 @@ impl UnitFix {
 unsafe impl RegisterMap for UnitFix {
     const SIZE: usize = UNITS_SIZE;
     const WRITABLE: &'static [u32] = &[!0];
-    const SECTIONS: &'static [SectionMeta] = &[];
     const UNIT_START: &'static [u32] = UNITS_START;
     fn base(&self) -> *mut u8 {
         self.store.get().cast()

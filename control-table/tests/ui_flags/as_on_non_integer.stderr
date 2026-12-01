@@ -4,66 +4,29 @@ error: `as = Type` needs an integer field. Declare the field as a `u8`, `u16`, `
 12 |     pub on: bool,
    |             ^^^^
 
-error: cannot find macro `__flat_meta_$CRATE_B` in this scope
+error: cannot find macro `__ct_block_of_b` in this scope
+  --> tests/ui_flags/as_on_non_integer.rs:23:13
+   |
+23 |         pub b: B,
+   |             ^
+   |
+note: `__ct_block_of_b` is imported here, but it is a struct, not a macro
+  --> tests/ui_flags/as_on_non_integer.rs:23:13
+   |
+23 |         pub b: B,
+   |             ^
+
+error[E0277]: `B` is not a block
   --> tests/ui_flags/as_on_non_integer.rs:23:16
    |
 23 |         pub b: B,
-   |                ^
-
-error[E0599]: no associated function or constant named `CT_WRITABLE` found for struct `B` in the current scope
-  --> tests/ui_flags/as_on_non_integer.rs:20:14
+   |                ^ a section field is a `#[derive(Block)]` struct, or is marked `#[ct_section(skip)]`
+   |
+help: the trait `control_table::__private::BlockLayout` is not implemented for `B`
+  --> tests/ui_flags/as_on_non_integer.rs:10:1
    |
 10 | pub struct B {
-   | ------------ associated function or constant `CT_WRITABLE` not found for this struct
-...
-20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: no associated function or constant named `CT_CMP_RULES` found for struct `B` in the current scope
-  --> tests/ui_flags/as_on_non_integer.rs:20:14
-   |
-10 | pub struct B {
-   | ------------ associated function or constant `CT_CMP_RULES` not found for this struct
-...
-20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: no associated function or constant named `CT_ALLOWED_RULES` found for struct `B` in the current scope
-  --> tests/ui_flags/as_on_non_integer.rs:20:14
-   |
-10 | pub struct B {
-   | ------------ associated function or constant `CT_ALLOWED_RULES` not found for this struct
-...
-20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: no associated function or constant named `CT_FIELDS` found for struct `B` in the current scope
-  --> tests/ui_flags/as_on_non_integer.rs:20:14
-   |
-10 | pub struct B {
-   | ------------ associated function or constant `CT_FIELDS` not found for this struct
-...
-20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: no associated function or constant named `CT_UNITS` found for struct `B` in the current scope
-  --> tests/ui_flags/as_on_non_integer.rs:20:14
-   |
-10 | pub struct B {
-   | ------------ associated function or constant `CT_UNITS` not found for this struct
-...
-20 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
+   | ^^^^^^^^^^^^
 
 error[E0599]: no associated function or constant named `new` found for struct `B` in the current scope
   --> tests/ui_flags/as_on_non_integer.rs:20:14

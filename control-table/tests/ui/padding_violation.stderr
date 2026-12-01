@@ -1,4 +1,4 @@
-error[E0080]: evaluation panicked: Block struct has repr(C) padding; add explicit `_rsvd` fields so the flat read path never exposes uninitialized bytes
+error[E0080]: evaluation panicked: Block struct has repr(C) padding. Order the fields so each is naturally aligned, or add a `#[ct_field(skip)]` field where the gap is, so every byte of the register map is initialized.
  --> tests/ui/padding_violation.rs:4:10
   |
 4 | #[derive(Block)]

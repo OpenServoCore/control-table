@@ -2,7 +2,7 @@ error[E0080]: evaluation panicked: more than 255 host-writable bool or enum byte
   --> tests/ui/allowed_rules_past_255.rs:23:10
    |
 23 | #[derive(Table)]
-   |          ^^^^^ evaluation of `Regs::ALLOWED_FROM` failed inside this call
+   |          ^^^^^ evaluation of `<RegsCell as control_table::RegisterMap>::ALLOWED_FROM` failed inside this call
    |
 note: inside `control_table::__private::allowed_from::<8>`
   --> $RUST/core/src/panic.rs
