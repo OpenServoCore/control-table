@@ -196,17 +196,11 @@ unsafe fn store_run(base: *mut u8, units: &[u32], lo: usize, src: &[u8]) {
         let p = unsafe { base.add(u) };
         // SAFETY: as above.
         unsafe {
-            match (n == w, w, rest) {
-                (true, 4, [a, b, c, d, r @ ..]) => {
-                    store_atomic(p, 4, [*a, *b, *c, *d]);
-                    rest = r;
-                }
-                (true, 2, [a, b, r @ ..]) => {
-                    store_atomic(p, 2, [*a, *b, 0, 0]);
-                    rest = r;
-                }
-                (true, 1, [a, r @ ..]) => {
-                    store_atomic(p, 1, [*a, 0, 0, 0]);
+            match rest.split_at_checked(w) {
+                Some((now, r)) if n == w => {
+                    let mut v = [0u8; 4];
+                    slice::copy_at_most::<u8, 4>(&mut v, now);
+                    store_atomic(p, w, v);
                     rest = r;
                 }
                 _ => rest = merge_unit(p, w, skip, n, rest),
@@ -253,28 +247,13 @@ pub(crate) unsafe fn read_fields(base: *mut u8, units: &[u32], lo: usize, dst: &
     plan_run(units, lo, len, |u, w, skip, n| {
         // SAFETY: as in `store_run`.
         let v = unsafe { load_atomic(base.add(u), w) };
-        match (n == w, w, core::mem::take(&mut rest)) {
-            (true, 4, [a, b, c, d, r @ ..]) => {
-                [*a, *b, *c, *d] = v;
-                rest = r;
-            }
-            (true, 2, [a, b, r @ ..]) => {
-                [*a, *b] = [v[0], v[1]];
-                rest = r;
-            }
-            (true, 1, [a, r @ ..]) => {
-                *a = v[0];
-                rest = r;
-            }
-            (_, _, r) => rest = copy_part(v, skip, n, r),
-        }
+        rest = copy_part(v, skip, n, core::mem::take(&mut rest));
     });
 }
 
 /// The `n` bytes of a loaded unit from byte `skip` into `dst`; returns the
 /// rest of `dst`.
-#[cold]
-#[inline(never)]
+#[inline(always)]
 fn copy_part(v: [u8; 4], skip: usize, n: usize, dst: &mut [u8]) -> &mut [u8] {
     // `skip <= 3`: the shift stays under 32.
     let b = (u32::from_le_bytes(v) >> (8 * skip)).to_le_bytes();
