@@ -18,9 +18,9 @@ The first release of `control-table` and `control-table-derive`.
 - `#[ct_field(as = Type)]` on an integer field. `get` and `set` take and return `Type` and convert with `From`, and the table keeps the integer. `Field` has a third type parameter for it. It is the type the table holds, and it defaults to the field's own type.
 - Staged writes with `StagedWrites`, `Snapshot`, `stage`, `stage_split`, the `unsafe` `stage_split_unchecked`, `revert_to`, `iter`, `iter_from` and `commit_staged`. A buffer carries the type of its table, and two const parameters set its size in bytes and in writes.
 - Write hooks with `#[ct_field(hook = ...)]` and `run_hooks`, on the cell and on the plain table. Only the block names its hook trait.
-- An `addr` module with a `u16` constant per field, and `FIELDS` descriptors for host tools.
+- An `addr` module with a `u16` constant per field, and `FIELDS` descriptors for host tools, on the table and on `RegisterMap`. A descriptor has the kind `Uint`, `Int`, `Float`, `Bool`, `Enum` or `Flags`, and an array has the kind of its element and a `count`.
 - `unsafe` traits `RegisterMap`, `Scalar` and `SectionOf`, which only the derives implement.
-- A `host` feature with the `control_table::host` module, for host tools. `Descriptor::new` makes an owned copy of a table's `FIELDS` and size that derives `Serialize` and `Deserialize`, `to_json` renders it as pretty JSON, and `check_file` compares a checked-in file with a fresh export. `Descriptor::parse` and `field` read a descriptor back, and `decode` and `encode` turn a field's bytes into a `Value` and back by the field's kind, with `CodecError` when they cannot.
+- A `host` feature with the `control_table::host` module, for host tools. `Descriptor::of` makes an owned copy of a table's `FIELDS` and size that derives `Serialize` and `Deserialize`, `to_json` renders it as pretty JSON, and `check_file` compares a checked-in file with a fresh export. `Descriptor::parse` and `field` read a descriptor back as `FieldInfo` entries, and `decode` and `encode` turn a field's bytes into a `Value` and back by the field's kind, element by element for an array, with `CodecError` when they cannot.
 - `Error` and `ValidationKind`, with `Display`, and `core::error::Error` for `Error`.
 - Features `defmt`, `bitflags`, `host` and `fn-align` (nightly).
 

@@ -49,11 +49,11 @@ fn fields_carry_name_addr_width_writable_and_kind() {
     assert_eq!(f[0].addr, offset_of!(Basic, b) as u16);
     assert_eq!(f[0].width, 2);
     assert!(f[0].writable);
-    assert_eq!(f[0].kind, FieldKind::UInt);
+    assert_eq!(f[0].kind, FieldKind::Uint);
 
     assert_eq!(f[1].name, "a");
     assert_eq!(f[1].width, 1);
-    assert_eq!(f[1].kind, FieldKind::UInt);
+    assert_eq!(f[1].kind, FieldKind::Uint);
 
     assert_eq!(f[2].name, "c");
     assert_eq!(f[2].kind, FieldKind::Bool);
@@ -84,7 +84,7 @@ fn a_read_only_field_keeps_its_descriptor() {
     let f = Access::FIELDS;
     let ro = f.iter().find(|d| d.name == "ro_field").unwrap();
     assert!(!ro.writable);
-    assert_eq!(ro.kind, FieldKind::UInt);
+    assert_eq!(ro.kind, FieldKind::Uint);
     let rw = f.iter().find(|d| d.name == "rw_field").unwrap();
     assert!(rw.writable);
 }
@@ -368,6 +368,42 @@ fn new_starts_every_field_at_zero_and_an_enum_at_its_first_variant() {
     let v = Basic::new();
     assert_eq!((v.a, v.b, v.c, v.d), (0, 0, false, 0));
     assert_eq!(v.mode, Mode::Stop);
+}
+
+#[repr(C)]
+#[derive(Block)]
+struct Shapes {
+    ratio: f64,
+    grid: [[i16; 2]; 3],
+    level: f32,
+    modes: [Mode; 2],
+    flags: [bool; 2],
+    serial: [u8; 4],
+}
+
+#[test]
+fn an_array_is_described_by_its_element_and_a_count() {
+    let f = Shapes::FIELDS;
+    let by = |n: &str| f.iter().find(|d| d.name == n).unwrap();
+    assert_eq!(
+        (by("ratio").width, by("ratio").count, by("ratio").kind),
+        (8, 1, FieldKind::Float)
+    );
+    // An array of arrays counts its innermost elements.
+    let grid = by("grid");
+    assert_eq!((grid.width, grid.count, grid.elem_width()), (12, 6, 2));
+    assert_eq!(grid.kind, FieldKind::Int);
+    assert_eq!(
+        (by("level").width, by("level").count, by("level").kind),
+        (4, 1, FieldKind::Float)
+    );
+    assert_eq!((by("modes").width, by("modes").count), (2, 2));
+    assert!(matches!(by("modes").kind, FieldKind::Enum(v) if v.len() == 2));
+    assert_eq!((by("flags").count, by("flags").kind), (2, FieldKind::Bool));
+    assert_eq!(
+        (by("serial").count, by("serial").kind),
+        (4, FieldKind::Uint)
+    );
 }
 
 // A type passed through a `macro_rules` `$t:ty` reaches the derive grouped.

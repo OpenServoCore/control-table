@@ -48,7 +48,7 @@ pub struct Regs {
 
 fn main() {
     // This is the whole export. Write `json` to a file to check it in.
-    let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>())).unwrap();
+    let json = host::to_json(&Descriptor::of::<RegsCell>()).unwrap();
     print!("{json}");
 
     let regs = Descriptor::parse(&json).unwrap();

@@ -740,7 +740,7 @@ pub fn derive_table(input: TokenStream) -> TokenStream {
 ///
 /// The field's descriptor has the kind `FieldKind::Flags`, with the name and
 /// bits of every named flag in declaration order. An array of the type has
-/// the kind `FieldKind::Bytes`, like an array of an enum.
+/// the same kind, with the number of elements in the descriptor's `count`.
 ///
 /// # What it generates
 ///

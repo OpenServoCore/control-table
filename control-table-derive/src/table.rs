@@ -217,12 +217,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         impl #table_ty {
             /// The descriptor of every field that is not skipped, in address
             /// order, with table addresses.
-            pub const FIELDS: [::control_table::descriptor::FieldDesc; #n_fields] = {
-                let mut out = [::control_table::descriptor::FieldDesc::EMPTY; #n_fields];
-                let mut __n = 0;
-                #(#fields_fill)*
-                out
-            };
+            pub const FIELDS: &'static [::control_table::descriptor::FieldDesc] =
+                <#cell_ty as ::control_table::RegisterMap>::FIELDS;
         }
 
         #[allow(clippy::new_without_default)]
@@ -383,6 +379,13 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     [::control_table::__private::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
                 let mut __n = 0;
                 #(#allowed_fill)*
+                out
+            };
+
+            const FIELDS: &'static [::control_table::descriptor::FieldDesc] = &{
+                let mut out = [::control_table::descriptor::FieldDesc::EMPTY; #n_fields];
+                let mut __n = 0;
+                #(#fields_fill)*
                 out
             };
 

@@ -97,7 +97,7 @@ fn as_field_keeps_the_integer_in_the_plain_table_and_descriptor() {
     regs.tuning.tuning.gains = 0x0123;
     assert_eq!(regs.share().get(f::GAINS).p(), 3);
     let d = Regs::FIELDS.iter().find(|d| d.name == "gains").unwrap();
-    assert_eq!((d.kind, d.width), (FieldKind::UInt, 2));
+    assert_eq!((d.kind, d.width), (FieldKind::Uint, 2));
 }
 
 #[test]

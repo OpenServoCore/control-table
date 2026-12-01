@@ -218,7 +218,7 @@ fn table_fields_concat_and_rebase_across_sections() {
     // config section fields carry table-absolute addrs (base 0).
     assert_eq!(by("model").addr, addr::config::ident::MODEL);
     assert!(!by("model").writable);
-    assert_eq!(by("model").kind, FieldKind::UInt);
+    assert_eq!(by("model").kind, FieldKind::Uint);
     assert_eq!(by("max_ratio").addr, addr::config::limits::MAX_RATIO);
     assert_eq!(by("max_ratio").max, Some(100));
     assert!(matches!(by("mode").kind, FieldKind::Enum(_)));

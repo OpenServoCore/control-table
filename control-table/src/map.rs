@@ -31,6 +31,10 @@ pub unsafe trait RegisterMap {
     /// `i / 32` is set when byte `i` is writable. The length is
     /// `SIZE.div_ceil(32)`.
     const WRITABLE: &'static [u32];
+    /// The descriptor of every field that is not skipped, in address order,
+    /// with table addresses. A table struct `Regs` has the same list as
+    /// `Regs::FIELDS`.
+    const FIELDS: &'static [crate::descriptor::FieldDesc] = &[];
     // Every compare rule, address-ordered (table-absolute addresses).
     #[doc(hidden)]
     const CMP_RULES: &'static [rules::CmpRule] = &[];

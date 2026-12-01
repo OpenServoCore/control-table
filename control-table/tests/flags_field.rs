@@ -240,11 +240,12 @@ fn flags_descriptor_lists_named_flags_in_order() {
 }
 
 #[test]
-fn an_enum_keeps_its_kind_and_a_flags_array_is_bytes() {
+fn a_flags_array_has_the_names_and_a_count() {
+    let per_axis = Regs::FIELDS.iter().find(|d| d.name == "per_axis").unwrap();
+    assert_eq!((per_axis.width, per_axis.count), (2, 2));
+    assert_eq!(flag_names("per_axis").len(), 3);
     let mode = Regs::FIELDS.iter().find(|d| d.name == "mode").unwrap();
     assert!(matches!(mode.kind, FieldKind::Enum(v) if v.len() == 2));
-    let per_axis = Regs::FIELDS.iter().find(|d| d.name == "per_axis").unwrap();
-    assert_eq!(per_axis.kind, FieldKind::Bytes);
 }
 
 #[test]

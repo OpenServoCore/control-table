@@ -143,13 +143,13 @@ With the `host` feature, the `control_table::host` module writes a table's descr
 ```rust,ignore
 use control_table::host::{self, Descriptor};
 
-let json = host::to_json(&Descriptor::new(&Regs::FIELDS, size_of::<Regs>()))?;
+let json = host::to_json(&Descriptor::of::<RegsCell>())?;
 std::fs::write("regs.json", json)?;
 ```
 
-There is no command line tool for this. `FIELDS` is a constant of the table type, so the program that exports it has to be built together with the table.
+There is no command line tool for this. The field list is a constant of the table type, so the program that exports it has to be built together with the table.
 
-The host tool reads the file with `Descriptor::parse`, finds a field by name with `field`, and turns bytes into values and back with `decode` and `encode`. `host::check_file` compares a checked-in file with a fresh export, for a test that fails when the file is out of date. The descriptor types derive `Serialize` and `Deserialize`, so another serde format works too, and the field list can go in a larger struct with extra keys like a model name.
+The host tool reads the file with `Descriptor::parse`, finds a field by name with `field`, and turns bytes into values and back with `decode` and `encode`. An array field is described by the kind of one element and a count, and its value is a list. `host::check_file` compares a checked-in file with a fresh export, for a test that fails when the file is out of date. The descriptor types derive `Serialize` and `Deserialize`, so another serde format works too, and the field list can go in a larger struct with extra keys like a model name.
 
 ## Design choices
 
