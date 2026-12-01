@@ -125,7 +125,7 @@ pub const fn unit_width(addr: usize, left: usize) -> usize {
 pub unsafe fn load_unit(dst: *mut u8, src: *const u8, w: usize) {
     // SAFETY: the caller's contract above.
     unsafe {
-        let mut v = match w {
+        let v = match w {
             4 => src.cast::<u32>().read_volatile(),
             2 => src.cast::<u16>().read_volatile() as u32,
             _ => src.read_volatile() as u32,
@@ -137,26 +137,10 @@ pub unsafe fn load_unit(dst: *mut u8, src: *const u8, w: usize) {
                 _ => dst.write(v as u8),
             }
         } else {
-            // Shifting a register keeps this a loop of byte stores. Spelled
-            // with `to_ne_bytes` and an array it compiles to a `memcpy` call.
+            // The unit's bytes in memory order, as little-endian bytes.
             #[cfg(target_endian = "big")]
-            {
-                v <<= 32 - 8 * w;
-            }
-            let mut k = 0;
-            while k < w {
-                #[cfg(target_endian = "little")]
-                {
-                    dst.add(k).write(v as u8);
-                    v >>= 8;
-                }
-                #[cfg(target_endian = "big")]
-                {
-                    dst.add(k).write((v >> 24) as u8);
-                    v <<= 8;
-                }
-                k += 1;
-            }
+            let v = v.swap_bytes() >> (32 - 8 * w);
+            slice::write_le_bytes(dst, v, w);
         }
     }
 }
@@ -231,8 +215,7 @@ pub(crate) fn seam_split<'a>(
     let (trail, post) = tail
         .split_at_checked((4 - off).min(tail.len()))
         .unwrap_or((tail, &[]));
-    let n = lead.len() + trail.len();
-    slice::copy_from_split(word.get_mut(..n).unwrap_or(&mut []), lead, trail);
+    let n = slice::copy_from_split_at_most::<u8, 4>(word, lead, trail);
     (pre, n, post)
 }
 
