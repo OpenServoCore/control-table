@@ -2,9 +2,13 @@
 name        = "control-table-derive"
 version     = "0.1.0"
 description = "Derive macros for the control-table crate."
-edition.workspace    = true
-license.workspace    = true
-repository.workspace = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+readme                 = "README.md"
+keywords               = ["register-map", "registers", "embedded", "derive", "no-std"]
+categories             = ["embedded", "no-std"]
 
 [lib]
 proc-macro = true
@@ -13,3 +17,7 @@ proc-macro = true
 proc-macro2 = "1"
 quote       = "1"
 syn         = { version = "2", features = ["full", "extra-traits"] }
+
+# The doc examples use the macros through the main crate.
+[dev-dependencies]
+control-table = { path = "../control-table" }

@@ -2,9 +2,13 @@
 name        = "control-table"
 version     = "0.1.0"
 description = "A no_std register table: typed fields at fixed addresses with access rules, staged writes and descriptors, derived from plain structs."
-edition.workspace    = true
-license.workspace    = true
-repository.workspace = true
+edition.workspace      = true
+rust-version.workspace = true
+license.workspace      = true
+repository.workspace   = true
+readme                 = "../README.md"
+keywords               = ["register-map", "registers", "embedded", "firmware", "no-std"]
+categories             = ["embedded", "no-std", "no-std::no-alloc", "hardware-support", "data-structures"]
 
 [dependencies]
 heapless.workspace             = true
@@ -22,3 +26,8 @@ defmt            = ["dep:defmt"]
 fn-align         = []
 # Nightly: implement the region storage traits for `core::cell::SyncUnsafeCell`.
 sync-unsafe-cell = []
+
+[package.metadata.docs.rs]
+# The nightly-only features stay off so the docs build does not depend on an
+# unstable library feature.
+features = ["defmt"]
