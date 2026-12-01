@@ -50,10 +50,11 @@ jobs:
       FEATURES: control-table/fn-align,control-table/defmt
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust (nightly + clippy)
+      # rust-src: two ui fixtures quote a line of core's source in their error.
+      - name: Install Rust (nightly + clippy + rust-src)
         uses: dtolnay/rust-toolchain@nightly
         with:
-          components: clippy
+          components: clippy, rust-src
       - uses: Swatinem/rust-cache@v2
       - name: cargo clippy
         run: cargo +nightly clippy --workspace --tests --features "$FEATURES" -- -D warnings
