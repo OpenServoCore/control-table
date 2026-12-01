@@ -1,4 +1,4 @@
-// Hole: the same borrow on the plain table (tier 1).
+// Guards: the bytes of a plain table cannot be held across a write to it.
 // Refused by: `as_bytes` borrows the table shared, `share` borrows it exclusive (E0502).
 #![allow(unused)]
 use control_table::RegisterFile;

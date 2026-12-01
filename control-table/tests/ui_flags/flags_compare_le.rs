@@ -20,23 +20,4 @@ pub struct B {
     pub limit: Limit,
 }
 
-mod sec {
-    use super::B;
-    use control_table::Section;
-
-    #[repr(C)]
-    #[derive(Section)]
-    #[ct_section(base = 0, size = 1)]
-    pub struct Sec {
-        pub b: B,
-    }
-}
-
-#[repr(C)]
-#[derive(control_table::Table)]
-#[ct_table(size = 1)]
-pub struct Regs {
-    pub sec: sec::Sec,
-}
-
 fn main() {}

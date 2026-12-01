@@ -1,4 +1,4 @@
-// Hole (new surface): a field wider than 4 bytes cannot be loaded in one access.
+// Guards: `get` and `set` take no field wider than 4 bytes, which one access cannot move.
 // Refused by: `u64` is not `Scalar`, so `get` and `set` do not take its token (E0277).
 #![allow(unused)]
 

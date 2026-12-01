@@ -1,9 +1,7 @@
-//! Two holes the shared cell's first design left open, as safe code.
-//!
-//! A: an array of `bool` or enum elements took any byte from a host write.
-//! B: a rule check read live table bytes with plain loads while another
-//! context could store them, and a rule's register side could be a field of
-//! another width than the field it guards.
+//! Two checks that keep a shared table valid. A host write into an array of
+//! `bool` or enum elements is checked element by element. A rule that reads
+//! another field loads it whole, with one load of its width, so the read
+//! cannot race a store from another context.
 
 #![allow(unused)]
 
@@ -107,8 +105,8 @@ fn a_write_inside_a_ruled_field_checks_the_merged_value() {
 }
 
 /// The rule on `target` reads `max` while another thread stores it, all safe
-/// code. Natively this run passes either way. Miri reports the plain rule
-/// read as a data race, so it is the check that the read is a unit load.
+/// code. Natively this run passes with a plain load too. Under Miri a plain
+/// load is reported as a data race, so the Miri run is what checks it.
 #[test]
 fn a_rule_read_races_a_typed_store_without_a_data_race() {
     let cell = RegsCell::new();

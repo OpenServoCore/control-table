@@ -693,8 +693,6 @@ fn parse_block_attrs(attrs: &[Attribute]) -> syn::Result<Option<Path>> {
             if m.path.is_ident("hooks") {
                 hooks_trait = Some(m.value()?.parse()?);
                 Ok(())
-            } else if m.path.is_ident("validators") {
-                Err(m.error("block validators are gone in Block; move the check to a field rule"))
             } else {
                 Err(m.error("unknown ct_block key (expected `hooks = TraitPath`)"))
             }
@@ -725,12 +723,6 @@ fn parse_field_attrs(attrs: &[Attribute]) -> syn::Result<FieldAttrs> {
                 out.access = match ident.to_string().as_str() {
                     "ro" => AccessMode::Ro,
                     "rw" => AccessMode::Rw,
-                    "reserved" => {
-                        return Err(syn::Error::new(
-                            ident.span(),
-                            "`access = reserved` is gone; use `skip` for padding fields",
-                        ));
-                    }
                     other => {
                         return Err(syn::Error::new(
                             ident.span(),

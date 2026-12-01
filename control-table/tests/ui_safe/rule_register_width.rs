@@ -1,5 +1,5 @@
-// Hole: a compare rule loads its register side at the guarded field's width, so a
-// register of another width is read in part, or past its end into the next field.
+// Guards: a compare rule loads its register side at the guarded field's width, so
+// that side must be one field of the same width.
 // Refused by: a const assert in the Table derive. Each side of a rule is one whole
 // field of the rule's width.
 #![allow(unused)]

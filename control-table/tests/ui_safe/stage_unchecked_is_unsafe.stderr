@@ -1,7 +1,0 @@
-error[E0133]: call to unsafe function `stage_split_unchecked` is unsafe and requires unsafe block
-  --> tests/ui_safe/stage_unchecked_is_unsafe.rs:11:13
-   |
-11 |     let _ = REGS.stage_split_unchecked(addr::config::limits::MODE, &[9], &[], &mut staged);
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
-   |
-   = note: consult the function's documentation for information on how to avoid undefined behavior

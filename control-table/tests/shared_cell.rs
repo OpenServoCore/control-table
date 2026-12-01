@@ -1,8 +1,6 @@
-//! The shared cell and the plain table, as the API states them.
-//!
-//! Tier 1 is the table struct with ordinary borrows. Tier 2 is the cell: every
-//! call takes `&self`, copies values in and out, and never hands out a
-//! reference into the table.
+//! The two ways to hold a table. The plain table is the struct with ordinary
+//! borrows. The cell takes `&self` in every call, copies values in and out,
+//! and hands out no reference into the table.
 
 #![allow(unused)]
 
@@ -256,7 +254,7 @@ fn check_then_unchecked_stage_equals_stage() {
 }
 
 #[test]
-fn staged_writes_belong_to_their_table() {
+fn a_snapshot_backs_out_the_writes_of_a_failed_message() {
     let cell = RegsCell::new();
     let mut staged = StagedWrites::<RegsCell>::new();
     cell.stage(a::MAX_RATIO, &[50], &mut staged).unwrap();
@@ -316,9 +314,9 @@ fn the_cell_dispatches_hooks_without_a_table_reference() {
 }
 
 /// Two writers and a reader on one cell, all safe code. Each field of up to
-/// 4 bytes reads all-old or all-new, and a bool or enum byte is always one of
-/// its values. Miri and the thread sanitizer check the same run for a data
-/// race.
+/// 4 bytes reads all old or all new, and a `bool` or enum byte is always one
+/// of its values. Natively this passes with plain loads and stores too. The
+/// Miri run is what checks the same code for a data race.
 #[test]
 fn any_context_reads_each_field_whole() {
     const A: u32 = 0x1111_1111;
