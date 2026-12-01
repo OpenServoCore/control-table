@@ -98,7 +98,7 @@ fn validate<M: RegisterMap + ?Sized>(m: &M, addr: u16, o1: &[u8], o2: &[u8]) -> 
         let mask = covered & !((1u32 << start_bit) - 1);
         let w = M::WRITABLE.get(wi).copied().unwrap_or(0);
         if (w & mask) != mask {
-            return Err(Error::AccessError);
+            return Err(Error::Access);
         }
     }
 
@@ -178,9 +178,9 @@ pub trait RegisterFile: RegisterMap {
     /// # Errors
     ///
     /// - [`Error::OutOfRange`] when the span goes past the end of the map.
-    /// - [`Error::AccessError`] when the span touches a byte that is not
+    /// - [`Error::Access`] when the span touches a byte that is not
     ///   writable.
-    /// - [`Error::ValidationError`] when a rule on a field the span covers
+    /// - [`Error::Validation`] when a rule on a field the span covers
     ///   refuses the new value.
     fn write(&self, addr: u16, src: &[u8]) -> Result<(), Error> {
         self.write_split(addr, src, &[])

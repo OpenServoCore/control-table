@@ -116,10 +116,10 @@
 //!     assert_eq!(REGS.get(field::config::limits::MAX_RATIO), 80);
 //!
 //!     let too_big = REGS.write(a, &[200]);
-//!     assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
+//!     assert_eq!(too_big, Err(Error::Validation(ValidationKind::Compare)));
 //!
 //!     let read_only = REGS.write(addr::config::limits::MODEL, &[1, 0]);
-//!     assert_eq!(read_only, Err(Error::AccessError));
+//!     assert_eq!(read_only, Err(Error::Access));
 //! }
 //! ```
 //!
@@ -221,7 +221,7 @@
 //! // refused.
 //! REGS.write(a::FAULT_MASK, &[0b011]).unwrap();
 //! let refused = REGS.write(a::FAULT_MASK, &[0b1000]);
-//! assert_eq!(refused, Err(Error::ValidationError(ValidationKind::Compare)));
+//! assert_eq!(refused, Err(Error::Validation(ValidationKind::Compare)));
 //!
 //! // The firmware reads and sets the fields as `Fault`.
 //! let mask = REGS.get(f::FAULT_MASK);
@@ -375,7 +375,7 @@
 //! let a = addr::config::limits::MAX_RATIO;
 //! regs.share().write(a, &[80]).unwrap();
 //! let too_big = regs.share().write(a, &[200]);
-//! assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
+//! assert_eq!(too_big, Err(Error::Validation(ValidationKind::Compare)));
 //! assert_eq!(regs.config.limits.max_ratio, 80);
 //! # }
 //! ```
@@ -479,9 +479,9 @@
 //!
 //! 1. The span goes past the end of the map ([`Error::OutOfRange`]).
 //! 2. The span touches a byte that is not writable, like a read-only field, a
-//!    skipped field or a reserved tail ([`Error::AccessError`]).
+//!    skipped field or a reserved tail ([`Error::Access`]).
 //! 3. A rule on a field that the span covers fails
-//!    ([`Error::ValidationError`]). Enum and `bool` rules run first, then the
+//!    ([`Error::Validation`]). Enum and `bool` rules run first, then the
 //!    compare rules, each in address order. The first failure is returned.
 //!
 //! A write can start or end in the middle of a field. The rules then check the
@@ -567,7 +567,7 @@
 //! let snap = staged.snapshot();
 //! regs.stage(ID, &[7], &mut staged).unwrap();
 //! let bad = regs.stage(MAX_RATIO, &[200], &mut staged);
-//! assert_eq!(bad, Err(Error::ValidationError(ValidationKind::Compare)));
+//! assert_eq!(bad, Err(Error::Validation(ValidationKind::Compare)));
 //! staged.revert_to(&snap);
 //!
 //! regs.commit_staged(&mut staged);

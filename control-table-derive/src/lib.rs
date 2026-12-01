@@ -75,7 +75,7 @@ mod table;
 /// fn main() {
 ///     use addr::motor::motor as a;
 ///     let regs = RegsCell::new();
-///     let refused = Err(Error::ValidationError(ValidationKind::Compare));
+///     let refused = Err(Error::Validation(ValidationKind::Compare));
 ///
 ///     assert_eq!(regs.write(a::TRIM, &(-100i16).to_le_bytes()), Ok(()));
 ///     assert_eq!(regs.write(a::TRIM, &101i16.to_le_bytes()), refused);
@@ -87,9 +87,9 @@ mod table;
 ///     assert_eq!(regs.write(a::FLAGS, &[0x10]), refused);
 ///     assert_eq!(
 ///         regs.write(a::MODE, &[2]),
-///         Err(Error::ValidationError(ValidationKind::Enum))
+///         Err(Error::Validation(ValidationKind::Enum))
 ///     );
-///     assert_eq!(regs.write(a::MODEL, &[1, 0]), Err(Error::AccessError));
+///     assert_eq!(regs.write(a::MODEL, &[1, 0]), Err(Error::Access));
 /// }
 /// ```
 ///
@@ -287,7 +287,7 @@ pub fn derive_block(input: TokenStream) -> TokenStream {
 ///     regs.write(mode.addr(), &[5]).unwrap();
 ///     assert_eq!(regs.get(mode), Mode::Run);
 ///     let refused = regs.write(mode.addr(), &[1]);
-///     assert_eq!(refused, Err(Error::ValidationError(ValidationKind::Enum)));
+///     assert_eq!(refused, Err(Error::Validation(ValidationKind::Enum)));
 ///
 ///     // The descriptor has the variant names, for a host tool.
 ///     let FieldKind::Enum(variants) = Regs::FIELDS[0].kind else { panic!() };
@@ -687,7 +687,7 @@ pub fn derive_table(input: TokenStream) -> TokenStream {
 ///     assert_eq!(regs.get(f::FAULT_MASK), Fault::OVER_CURRENT | Fault::STALL);
 ///
 ///     // Bit 3 is not a flag of `Fault`.
-///     let refused = Err(Error::ValidationError(ValidationKind::Compare));
+///     let refused = Err(Error::Validation(ValidationKind::Compare));
 ///     assert_eq!(regs.write(a::FAULT_MASK, &[0b1000]), refused);
 ///
 ///     regs.set(f::FAULT, Fault::OVER_TEMP);

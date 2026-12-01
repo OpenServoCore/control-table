@@ -112,7 +112,7 @@ fn read_returns_live_bytes() {
 fn mask_rejects_readonly_byte() {
     let m = Basic::new([0; BASIC_SIZE]);
     // Byte 3 is RO: a write spanning it fails even if the rest is fine.
-    assert_eq!(m.write(2, &[0, 0, 0]), Err(Error::AccessError));
+    assert_eq!(m.write(2, &[0, 0, 0]), Err(Error::Access));
     // A write that avoids byte 3 succeeds.
     assert!(m.write(4, &[0, 0]).is_ok());
 }
@@ -123,7 +123,7 @@ fn enum_rule() {
     assert!(m.write(0, &[1]).is_ok());
     assert_eq!(
         m.write(0, &[2]),
-        Err(Error::ValidationError(ValidationKind::Enum))
+        Err(Error::Validation(ValidationKind::Enum))
     );
 }
 
@@ -133,7 +133,7 @@ fn cmp_imm_signed_i16() {
     // -1 as i16 LE = 0xFF 0xFF, must be >= 0 -> reject.
     assert_eq!(
         m.write(4, &[0xFF, 0xFF]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     // +1 passes.
     assert!(m.write(4, &[1, 0]).is_ok());
@@ -148,7 +148,7 @@ fn cmp_reg_cross_field_u16() {
     assert!(m.write(6, &[50, 0]).is_ok());
     assert_eq!(
         m.write(6, &[200, 0]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 }
 
@@ -159,7 +159,7 @@ fn cmp_abs_i8() {
     assert!(m.write(10, &[0xFB]).is_ok());
     assert_eq!(
         m.write(10, &[0xFA]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 }
 
@@ -171,7 +171,7 @@ fn cmp_signed_i32_width4() {
     // 200_000 fails.
     assert_eq!(
         m.write(12, &200_000i32.to_le_bytes()),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     // A negative value passes (signed read).
     assert!(m.write(12, &(-1i32).to_le_bytes()).is_ok());
@@ -187,7 +187,7 @@ fn partial_field_overwrite_revalidates_whole_field() {
     let m = Basic::new(init);
     assert_eq!(
         m.write(5, &[0xFF]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 }
 
@@ -205,7 +205,7 @@ fn straddle_low_pending_high_live() {
     let m = Basic::new(init);
     assert_eq!(
         m.write(12, &[0xA1, 0x86]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 }
 
@@ -223,7 +223,7 @@ fn straddle_high_pending_low_live() {
     let m = Basic::new(init);
     assert_eq!(
         m.write(14, &[0x02, 0x00]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
 }
 
@@ -234,7 +234,7 @@ fn stage_validates_then_pushes() {
     // Bad enum: rejected, nothing staged.
     assert_eq!(
         m.stage(0, &[2], &mut staged),
-        Err(Error::ValidationError(ValidationKind::Enum))
+        Err(Error::Validation(ValidationKind::Enum))
     );
     assert!(staged.is_empty());
     // Good: staged.
@@ -300,24 +300,24 @@ fn mask_word_at_a_time_edges() {
 
     // start mid-word: [51,56) excludes hole@50 -> ok; [50,56) includes -> Access.
     assert!(m.write(51, &z[..5]).is_ok());
-    assert_eq!(m.write(50, &z[..6]), Err(Error::AccessError));
+    assert_eq!(m.write(50, &z[..6]), Err(Error::Access));
 
     // end mid-word: [46,50) excludes hole@50 -> ok; [46,51) includes -> Access.
     assert!(m.write(46, &z[..4]).is_ok());
-    assert_eq!(m.write(46, &z[..5]), Err(Error::AccessError));
+    assert_eq!(m.write(46, &z[..5]), Err(Error::Access));
 
     // span exactly one word: [0,32) no hole -> ok; [32,64) has hole@50 -> Access.
     assert!(m.write(0, &z[..32]).is_ok());
-    assert_eq!(m.write(32, &z[..32]), Err(Error::AccessError));
+    assert_eq!(m.write(32, &z[..32]), Err(Error::Access));
 
     // span multiple words: [10,48) excludes hole@50 -> ok; [10,51) includes -> Access.
     assert!(m.write(10, &z[..38]).is_ok());
-    assert_eq!(m.write(10, &z[..41]), Err(Error::AccessError));
+    assert_eq!(m.write(10, &z[..41]), Err(Error::Access));
 
     // 1-byte range at a word boundary: [63,64) excludes hole@64 -> ok;
     // [64,65) is the boundary hole -> Access.
     assert!(m.write(63, &z[..1]).is_ok());
-    assert_eq!(m.write(64, &z[..1]), Err(Error::AccessError));
+    assert_eq!(m.write(64, &z[..1]), Err(Error::Access));
 }
 
 // --- Split (ring-seam) write/stage: the source arrives as head + tail, the
@@ -340,7 +340,7 @@ fn write_split_mid_field_rejects_and_leaves_table_untouched() {
     let v = 200_000i32.to_le_bytes();
     assert_eq!(
         m.write_split(12, &v[..2], &v[2..]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     assert_eq!(read_n::<_, 4>(&m, 12), Ok([0, 0, 0, 0]));
 }
@@ -364,7 +364,7 @@ fn stage_split_validates_then_pushes_contiguously() {
     let bad = 200_000i32.to_le_bytes();
     assert_eq!(
         m.stage_split(12, &bad[..2], &bad[2..], &mut staged),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     assert!(staged.is_empty());
     // Good split stages one contiguous 4-byte entry; commit lands it.

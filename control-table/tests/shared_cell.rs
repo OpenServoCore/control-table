@@ -24,7 +24,7 @@ fn plain_table_uses_ordinary_borrows() {
     t.share().write(a::MAX_RATIO, &[80]).unwrap();
     assert_eq!(
         t.share().write(a::MAX_RATIO, &[200]),
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     );
     assert_eq!(t.config.limits.max_ratio, 80);
 }
@@ -64,7 +64,7 @@ fn typed_set_skips_the_host_rules() {
     let cell = RegsCell::new();
     cell.set(f::MODEL, 7);
     cell.set(f::MAX_RATIO, 200);
-    assert_eq!(cell.write(a::MODEL, &[1, 0]), Err(Error::AccessError));
+    assert_eq!(cell.write(a::MODEL, &[1, 0]), Err(Error::Access));
     assert_eq!((cell.get(f::MODEL), cell.get(f::MAX_RATIO)), (7, 200));
 }
 
@@ -124,7 +124,7 @@ fn span_is_a_bounds_checked_raw_pointer() {
 #[test]
 fn a_host_write_cannot_plant_an_invalid_bool_or_enum() {
     let cell = RegsCell::new();
-    let bad = Err(Error::ValidationError(ValidationKind::Enum));
+    let bad = Err(Error::Validation(ValidationKind::Enum));
     assert_eq!(cell.write(a::MODE, &[2]), bad);
     assert_eq!(cell.write(a::ENABLED, &[2]), bad);
     // One span over both, the bad byte last: nothing is stored.
@@ -210,7 +210,7 @@ fn staged_writes_belong_to_their_table() {
     let snap = staged.snapshot();
     cell.stage(a::SPARE, &[7], &mut staged).unwrap();
     let bad = cell.stage(a::MODE, &[9], &mut staged);
-    assert_eq!(bad, Err(Error::ValidationError(ValidationKind::Enum)));
+    assert_eq!(bad, Err(Error::Validation(ValidationKind::Enum)));
     staged.revert_to(&snap);
 
     assert!(staged.iter().eq([(a::MAX_RATIO, &[50u8][..])]));

@@ -138,7 +138,7 @@ pub unsafe fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<()
     if allowed.contains(&b[0]) {
         Ok(())
     } else {
-        Err(Error::ValidationError(ValidationKind::Enum))
+        Err(Error::Validation(ValidationKind::Enum))
     }
 }
 
@@ -234,7 +234,7 @@ pub unsafe fn check_cmp(view: &View, addr: u16, spec: u16, val: u32) -> Result<(
     {
         Ok(())
     } else {
-        Err(Error::ValidationError(ValidationKind::Compare))
+        Err(Error::Validation(ValidationKind::Compare))
     }
 }
 
@@ -415,7 +415,7 @@ mod tests {
         assert!(unsafe { check_allowed(&v, 0, &[0, 1]) }.is_ok());
         assert!(matches!(
             unsafe { check_allowed(&v, 1, &[0, 1]) },
-            Err(Error::ValidationError(ValidationKind::Enum))
+            Err(Error::Validation(ValidationKind::Enum))
         ));
     }
 
@@ -857,10 +857,10 @@ mod tests {
             |_| Ok(()),
             |_| {
                 seen += 1;
-                Err(Error::ValidationError(ValidationKind::Compare))
+                Err(Error::Validation(ValidationKind::Compare))
             },
         );
-        assert_eq!(r, Err(Error::ValidationError(ValidationKind::Compare)));
+        assert_eq!(r, Err(Error::Validation(ValidationKind::Compare)));
         assert_eq!(seen, 1);
     }
 }

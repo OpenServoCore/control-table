@@ -51,12 +51,9 @@ fn main() {
     regs.write(a, &[80]).unwrap();
     assert_eq!(regs.get(f), 80);
     let too_big = regs.write(a, &[200]);
-    assert_eq!(
-        too_big,
-        Err(Error::ValidationError(ValidationKind::Compare))
-    );
+    assert_eq!(too_big, Err(Error::Validation(ValidationKind::Compare)));
     let read_only = regs.write(addr::config::limits::MODEL, &[1, 0]);
-    assert_eq!(read_only, Err(Error::AccessError));
+    assert_eq!(read_only, Err(Error::Access));
 
     // Staged writes are checked now and stored later, together.
     let mut staged = StagedWrites::<RegsCell>::new();
