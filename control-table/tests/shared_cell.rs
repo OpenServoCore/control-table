@@ -122,6 +122,61 @@ fn span_is_a_bounds_checked_raw_pointer() {
 }
 
 #[test]
+fn check_values_runs_only_the_bool_and_enum_rules() {
+    // The whole table as an image. `model` is read-only and `max_ratio` is
+    // past its bound: neither matters here.
+    let mut image = [0u8; 24];
+    image[..2].copy_from_slice(&[0x34, 0x12]);
+    image[a::MAX_RATIO as usize] = 250;
+    image[a::MODE as usize] = 1;
+    image[a::ENABLED as usize] = 1;
+    assert_eq!(RegsCell::check_values(0, &image), Ok(()));
+
+    let bad = Err(Error::Validation(ValidationKind::Enum));
+    image[a::MODE as usize] = 2;
+    assert_eq!(RegsCell::check_values(0, &image), bad);
+    // A part of the image, by its address.
+    assert_eq!(RegsCell::check_values(a::MODE, &[2]), bad);
+    assert_eq!(RegsCell::check_values(a::MODE, &[1, 3]), bad);
+    assert_eq!(RegsCell::check_values(a::MODE, &[1, 1, 0xFF]), Ok(()));
+    assert_eq!(RegsCell::check_values(a::MODE + 1, &[1]), Ok(()));
+
+    assert_eq!(RegsCell::check_values(24, &[]), Ok(()));
+    assert_eq!(RegsCell::check_values(20, &[0; 5]), Err(Error::OutOfRange));
+    assert_eq!(
+        RegsCell::check_values(u16::MAX, &[0; 2]),
+        Err(Error::OutOfRange)
+    );
+}
+
+#[test]
+fn set_bytes_stores_what_the_host_may_not_and_keeps_bool_and_enum_valid() {
+    let cell = RegsCell::new();
+    // A read-only field and a value past its compare bound.
+    cell.set_bytes(a::MODEL, &[0x34, 0x12, 250]).unwrap();
+    assert_eq!((cell.get(f::MODEL), cell.get(f::MAX_RATIO)), (0x1234, 250));
+
+    let bad = Err(Error::Validation(ValidationKind::Enum));
+    assert_eq!(cell.set_bytes(a::MAX_RATIO, &[9, 1, 2]), bad);
+    assert_eq!(cell.get(f::MAX_RATIO), 250, "nothing is stored on an error");
+    cell.set_bytes(a::MAX_RATIO, &[9, 1, 1]).unwrap();
+    assert_eq!(
+        (
+            cell.get(f::MAX_RATIO),
+            cell.get(f::MODE),
+            cell.get(f::ENABLED)
+        ),
+        (9, Mode::Run, true)
+    );
+
+    // A span inside a field keeps the field's other bytes.
+    cell.set(f::COUNT, 0x1122_3344);
+    cell.set_bytes(a::COUNT + 1, &[0xAA]).unwrap();
+    assert_eq!(cell.get(f::COUNT), 0x1122_AA44);
+    assert_eq!(cell.set_bytes(23, &[0, 0]), Err(Error::OutOfRange));
+}
+
+#[test]
 fn a_host_write_cannot_plant_an_invalid_bool_or_enum() {
     let cell = RegsCell::new();
     let bad = Err(Error::Validation(ValidationKind::Enum));

@@ -497,6 +497,14 @@
 //! `target <= max_ratio` is checked when `target` is written. Writing a lower
 //! `max_ratio` later does not check `target` again.
 //!
+//! The firmware has a byte method of its own.
+//! [`set_bytes`](RegisterFile::set_bytes) stores bytes at an address like the
+//! typed `set` stores a value. It skips the access check and the compare
+//! rules, and it still refuses a byte that is not a value of its `bool` or
+//! enum field. [`check_values`](RegisterFile::check_values) is that check
+//! alone, on bytes that are not in a table yet, like an image read back from
+//! flash.
+//!
 //! [`span`](RegisterFile::span) returns a bounds-checked raw pointer to the
 //! bytes at an address, for DMA or for a copy that the caller arranges. Reading
 //! through it is `unsafe`, and its rule is in
