@@ -20,4 +20,5 @@ syn         = { version = "2", features = ["full", "extra-traits"] }
 
 # The doc examples use the macros through the main crate.
 [dev-dependencies]
-control-table = { path = "../control-table" }
+control-table = { path = "../control-table", features = ["bitflags"] }
+bitflags      = "2"

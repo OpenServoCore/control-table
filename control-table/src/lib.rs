@@ -52,7 +52,10 @@
 //! - `const fn new()` on every block, section and table, and on the cell.
 //!
 //! [`Enum`] derives the list of valid values for a `#[repr(u8)]` enum, so an
-//! enum field refuses any other byte.
+//! enum field refuses any other byte. With the `bitflags` feature, `Flags`
+//! makes a `bitflags` type a field, and the host can only set the bits the
+//! type defines. [Flags and bit fields](#flags-and-bit-fields) has the
+//! details.
 //!
 //! The derives check the layout at compile time. A struct with padding, a
 //! section whose size does not match its `size`, or a section whose `base` is
@@ -145,11 +148,177 @@
 //! - Addresses are `u16`, so a table holds at most 65535 bytes.
 //!
 //! A block field can be an integer (`u8` to `u128`, `i8` to `i128`, `usize`,
-//! `isize`), `f32`, `f64`, `bool`, an [`Enum`] type, or an array of those. I
-//! would stay with fixed-width types, since `usize` changes the layout from
-//! one target to another. I would also keep the fields that the firmware
-//! shares between contexts at 4 bytes or less, since those are the ones that
-//! move whole (see [What a reader sees](#what-a-reader-sees)).
+//! `isize`), `f32`, `f64`, `bool`, an [`Enum`] type, a `Flags` type, or an
+//! array of those. I would stay with fixed-width types, since `usize` changes
+//! the layout from one target to another. I would also keep the fields that
+//! the firmware shares between contexts at 4 bytes or less, since those are
+//! the ones that move whole (see [What a reader sees](#what-a-reader-sees)).
+//!
+//! # Flags and bit fields
+//!
+//! A register often holds a set of flags, like the faults the firmware has
+//! seen, or a few small values packed into one integer. There is a way to
+//! give each of them its own type.
+//!
+//! ## Flag sets
+//!
+//! Turn on the `bitflags` feature, add `bitflags` 2 to your own `Cargo.toml`,
+//! and put `Flags` in the derive list inside a `bitflags!` block. The type is
+//! then a field type like an enum, and a field of it needs no attribute.
+//!
+//! ```
+//! # #[cfg(feature = "bitflags")]
+//! # mod example {
+//! use bitflags::bitflags;
+//! use control_table::{Block, Error, Flags, RegisterFile, Table, ValidationKind};
+//!
+//! bitflags! {
+//!     #[derive(Copy, Clone, PartialEq, Eq, Debug, Flags)]
+//!     pub struct Fault: u8 {
+//!         const OVER_CURRENT = 1 << 0;
+//!         const OVER_TEMP = 1 << 1;
+//!         const STALL = 1 << 2;
+//!     }
+//! }
+//!
+//! #[repr(C)]
+//! #[derive(Block)]
+//! pub struct Status {
+//!     #[ct_field(access = ro)]
+//!     pub fault: Fault,
+//!     pub fault_mask: Fault,
+//! }
+//! # mod status {
+//! #     use super::Status;
+//! #     use control_table::Section;
+//! #     #[repr(C)]
+//! #     #[derive(Section)]
+//! #     #[ct_section(base = 0, size = 2)]
+//! #     pub struct StatusSection {
+//! #         pub status: Status,
+//! #     }
+//! # }
+//! # #[repr(C)]
+//! # #[derive(Table)]
+//! # #[ct_table(size = 2)]
+//! # pub struct Regs {
+//! #     pub status: status::StatusSection,
+//! # }
+//!
+//! static REGS: RegsCell = RegsCell::new();
+//!
+//! # pub fn main() {
+//! use addr::status::status as a;
+//! use field::status::status as f;
+//!
+//! // The host turns on two faults. Bit 3 is not a fault, so that write is
+//! // refused.
+//! REGS.write(a::FAULT_MASK, &[0b011]).unwrap();
+//! let refused = REGS.write(a::FAULT_MASK, &[0b1000]);
+//! assert_eq!(refused, Err(Error::ValidationError(ValidationKind::Compare)));
+//!
+//! // The firmware reads and sets the fields as `Fault`.
+//! let mask = REGS.get(f::FAULT_MASK);
+//! assert_eq!(mask, Fault::OVER_CURRENT | Fault::OVER_TEMP);
+//! REGS.set(f::FAULT, Fault::OVER_TEMP & mask);
+//! # }
+//! # }
+//! # fn main() {
+//! #     #[cfg(feature = "bitflags")]
+//! #     example::main();
+//! # }
+//! ```
+//!
+//! A field of a `Flags` type works like this:
+//!
+//! - The host cannot set a bit the type does not define. A write with such a
+//!   bit is refused with [`ValidationKind::Compare`]. The type defines the
+//!   bits of every flag it declares, named or not.
+//! - `get` returns the type and `set` takes it. Each is one load or one
+//!   store, the same as for an integer of that width.
+//! - The firmware can store any bits, unknown ones too, and the host reads
+//!   them back. `bitflags` keeps unknown bits as part of the value, so this
+//!   is never undefined behavior.
+//! - A read-only field has no rule. A writable one has one compare rule, or
+//!   one per element of an array.
+//! - The field's descriptor has the kind [`FieldKind::Flags`], with the name
+//!   and bits of each named flag, so a host tool can print the names.
+//!
+//! `bits = mask` on the field replaces the type's mask, and `max_ones = n`
+//! adds a rule. A flags field takes no other compare key. If the host should
+//! be able to write any bits, add `const _ = !0;` to the type. That is how
+//! `bitflags` says that the bits are defined somewhere else, and the field
+//! then gets no rule at all.
+//!
+//! Without the feature, use one integer field with `bits = mask` for a set of
+//! flags. The host's write check is the same, but `get` returns the integer
+//! and the descriptor has no flag names.
+//!
+//! ## Packed bit fields
+//!
+//! For a few small values in one integer, like two gains in a `u16`, keep the
+//! field an integer and name the packed type with `as`. `get` and `set` then
+//! take and return that type, and convert with `From`. Everything else sees
+//! the integer. That is the plain table, the rules, the descriptor and the
+//! hooks.
+//!
+//! ```
+//! use bitfield_struct::bitfield;
+//! use control_table::{Block, RegisterFile, Table};
+//!
+//! #[bitfield(u16)]
+//! pub struct Gains {
+//!     pub p: u8,
+//!     pub d: u8,
+//! }
+//!
+//! #[repr(C)]
+//! #[derive(Block)]
+//! pub struct Tuning {
+//!     #[ct_field(as = Gains)]
+//!     pub gains: u16,
+//! }
+//! # mod tuning {
+//! #     use super::Tuning;
+//! #     use control_table::Section;
+//! #     #[repr(C)]
+//! #     #[derive(Section)]
+//! #     #[ct_section(base = 0, size = 2)]
+//! #     pub struct TuningSection {
+//! #         pub tuning: Tuning,
+//! #     }
+//! # }
+//! # #[repr(C)]
+//! # #[derive(Table)]
+//! # #[ct_table(size = 2)]
+//! # pub struct Regs {
+//! #     pub tuning: tuning::TuningSection,
+//! # }
+//!
+//! # fn main() {
+//! let regs = RegsCell::new();
+//! let f = field::tuning::tuning::GAINS;
+//!
+//! regs.set(f, Gains::new().with_p(12).with_d(3));
+//! assert_eq!(regs.get(f).p(), 12);
+//!
+//! // The host and the plain table see the `u16`.
+//! let mut bytes = [0u8; 2];
+//! regs.read(addr::tuning::tuning::GAINS, &mut bytes).unwrap();
+//! assert_eq!(bytes, [12, 3]);
+//! assert_eq!(regs.into_inner().tuning.tuning.gains, 0x030C);
+//! # }
+//! ```
+//!
+//! A type from `bitfield-struct`, or from `modular-bitfield` with
+//! `#[repr(u16)]`, already converts both ways. For another type, write
+//! `From<u16> for Gains` and `From<Gains> for u16` yourself. The build fails
+//! if either one is missing.
+//!
+//! The table holds the integer and not the packed type, because a host can
+//! write any integer the rules let through. The derive knows the packed type
+//! only by name, so it cannot check that every such integer is a valid value
+//! of that type.
 //!
 //! # Two ways to hold a table
 //!
@@ -287,8 +456,9 @@
 //!
 //! `get` and `set` take a field of 1, 2 or 4 bytes. Those are the [`Scalar`]
 //! types `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32` and `bool`, and every
-//! [`Enum`] type. A wider field, like a `u64`, has a token too, but `get` and
-//! `set` refuse it at compile time. Read it with the byte methods instead.
+//! [`Enum`] and `Flags` type. A wider field, like a `u64`, has a token too,
+//! but `get` and `set` refuse it at compile time. Read it with the byte
+//! methods instead.
 //!
 //! A token only works on a cell whose table holds the token's section. A
 //! token from one table does not compile against another table's cell.
@@ -480,7 +650,8 @@
 //! `Regs::FIELDS` is a `const` array of [`FieldDesc`], one per field that is
 //! not skipped, in address order. It has each field's name, table address,
 //! width, whether the host can write it, its [`FieldKind`] (with the variant
-//! names of an enum) and the `min` and `max` from its compare rules. A host
+//! names of an enum or the flag names of a `Flags` type) and the `min` and
+//! `max` from its compare rules. A host
 //! tool can walk it to print a register list or generate a client.
 //!
 //! A `const` is only placed in the binary where code uses it. If the firmware
@@ -524,6 +695,10 @@
 //! - Put a byte that is not one of its values into a `bool` or enum field, or
 //!   into an element of a `bool` or enum array. Every safe byte method runs
 //!   the field's rule first, and `set` takes a value of the field's type.
+//! - Use a field type that is not a primitive, an [`Enum`] type or a `Flags`
+//!   type. The Block derive refuses it. The `Flags` derive checks that every
+//!   bit pattern of its type is a valid value. An `as = Type` field keeps the
+//!   integer in the table, so the table never holds the packed type.
 //! - Commit writes staged on one table type to another table type.
 //! - Use a field token on a table that does not hold its section.
 //! - Call `get` or `set` with a field wider than 4 bytes.
@@ -568,7 +743,8 @@
 //!   with DMA or with one load per field, and never turn it into a slice while
 //!   a store can happen.
 //! - [`RegisterMap`], [`HasAllowed`], [`Scalar`] and [`SectionOf`] are
-//!   `unsafe` traits. The hidden functions `Field::new`, `View::new`,
+//!   `unsafe` traits, and so is the hidden `TypeRules` that the `Enum` and
+//!   `Flags` derives implement. The hidden functions `Field::new`, `View::new`,
 //!   `View::new_split`, `View::read_fixed`, `rules::check_cmp` and
 //!   `rules::check_allowed` are `unsafe fn`. The checks and the typed access
 //!   trust what these say. They are for the derives' generated code only, so
@@ -601,9 +777,12 @@
 //!
 //! - Each host-writable `bool` or enum byte uses one of the table's 255 enum
 //!   rule slots, so an array of them uses one per element. Compare rules have
-//!   their own 255 slots. A table that needs more fails the build. For a
-//!   set of flags, use one integer field with `bits`, which takes one
-//!   compare rule.
+//!   their own 255 slots, and each host-writable `Flags` field, or element
+//!   of a `Flags` array, uses one of them. A table that needs more fails the
+//!   build. For a set of flags, use a `Flags` type or one integer field with
+//!   `bits` and not an array of `bool`, since either takes one compare rule.
+//! - A `Flags` type is 1, 2 or 4 bytes. The `as` option works on `u8`,
+//!   `u16`, `u32`, `i8`, `i16` and `i32` fields and arrays of them.
 //! - The cell needs 32-bit atomic load and store on the target, with
 //!   `AtomicU16` and `AtomicU32` aligned like `u16` and `u32`. The Table
 //!   derive checks the alignment at build time. A target without 32-bit
@@ -612,6 +791,8 @@
 //! # Features
 //!
 //! - `defmt` derives `defmt::Format` for [`Error`] and [`ValidationKind`].
+//! - `bitflags` adds the `Flags` derive, which makes a `bitflags` type a
+//!   table field (see [Flag sets](#flag-sets)).
 //! - `fn-align` (nightly) aligns the hot read and write functions to 4 bytes.
 //!   It is for chips where the time to fetch a function depends on where it
 //!   starts.
@@ -725,18 +906,49 @@ pub unsafe trait HasAllowed {
     const VARIANTS: &'static [descriptor::EnumVariant];
 }
 
+// What the Block derive reads from a field type that is not a primitive: its
+// starting value, the bytes a host may write (an enum), the bits a host may
+// set (a flags type) and its descriptor kind. The Block derive goes through
+// it for every such type, so a new kind of field type needs no new attribute.
+//
+// # Safety
+//
+// Only the `Enum` and `Flags` derives implement it. `ALLOWED` lists exactly
+// the valid bytes of a one-byte type. It is `None` only when every bit
+// pattern of the type is a valid value.
 #[doc(hidden)]
-pub use field::FieldType;
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be a table field",
+    label = "this type is not a primitive, an `Enum` type or a `Flags` type",
+    note = "Add `#[derive(Enum)]` to a `#[repr(u8)]` enum, or add `#[derive(Flags)]` to the derive list inside its `bitflags!` block (feature `bitflags`)."
+)]
+pub unsafe trait TypeRules: Scalar {
+    const INIT: Self;
+    const ALLOWED: Option<&'static [u8]>;
+    // The host-write mask, `None` when it covers the whole width.
+    const MASK: Option<u32>;
+    const KIND: descriptor::FieldKind;
+}
+
+#[cfg(feature = "bitflags")]
+#[doc(hidden)]
+pub mod flags;
+
 pub use field::{Field, Scalar, SectionOf};
+#[doc(hidden)]
+pub use field::{FieldRepr, FieldType};
 pub use stage::{STAGE_DATA_CAP, STAGE_ENTRY_CAP, Snapshot, StagedWrites};
 
+#[cfg(feature = "bitflags")]
+pub use control_table_derive::Flags;
 pub use control_table_derive::{Block, Enum, Section, Table};
 
-pub use descriptor::{EnumVariant, FieldDesc, FieldKind};
+pub use descriptor::{EnumVariant, FieldDesc, FieldKind, FlagDesc};
 #[doc(hidden)]
 pub use map::View;
 pub use map::{RegisterFile, RegisterMap, SectionMeta};
 
-#[cfg(doctest)]
+// The README has a `Flags` example, so its code needs the feature.
+#[cfg(all(doctest, feature = "bitflags"))]
 #[doc = include_str!("../../README.md")]
 struct ReadmeDoctests;

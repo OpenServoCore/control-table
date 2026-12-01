@@ -14,13 +14,31 @@ categories             = ["embedded", "no-std", "no-std::no-alloc", "hardware-su
 heapless.workspace             = true
 control-table-derive.workspace = true
 defmt                          = { version = "1", optional = true }
+bitflags                       = { version = "2", optional = true }
 
 [dev-dependencies]
 trybuild = "1"
+bitflags = "2"
+bitfield-struct = "0.11"
+
+# Flags fields need the `bitflags` feature.
+[[test]]
+name              = "flags_field"
+required-features = ["bitflags"]
+
+[[test]]
+name              = "flags_ui"
+required-features = ["bitflags"]
+
+[[example]]
+name              = "flags"
+required-features = ["bitflags"]
 
 [features]
 default          = []
 defmt            = ["dep:defmt"]
+# `#[derive(Flags)]`, for `bitflags` types as table fields.
+bitflags         = ["dep:bitflags"]
 # Nightly: pin the hot read and write paths to 4-byte function alignment, for
 # targets where a function's fetch timing depends on where it starts.
 fn-align         = []
@@ -28,4 +46,4 @@ fn-align         = []
 [package.metadata.docs.rs]
 # The nightly-only features stay off so the docs build does not depend on an
 # unstable library feature.
-features = ["defmt"]
+features = ["defmt", "bitflags"]

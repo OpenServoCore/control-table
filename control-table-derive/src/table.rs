@@ -335,34 +335,47 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
 
             /// Loads the field `field` names, with one load.
+            ///
+            /// For a field marked `#[ct_field(as = Type)]` it converts the
+            /// integer to `Type` with `From`.
             #[inline(always)]
-            pub fn get<__S, __T>(&self, field: ::control_table::Field<__S, __T>) -> __T
+            pub fn get<__S, __T, __R>(
+                &self,
+                field: ::control_table::Field<__S, __T, __R>,
+            ) -> __T
             where
                 __S: ::control_table::SectionOf<#table_ty>,
-                __T: ::control_table::Scalar,
+                __R: ::control_table::Scalar,
+                __T: ::core::convert::From<__R>,
             {
                 // SAFETY: the `SectionOf<Table>` bound puts the token's field
-                // inside this table, aligned for its type.
-                unsafe {
+                // inside this table, aligned for its type `__R`.
+                __T::from(unsafe {
                     ::control_table::map::load_field(
-                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__T>(),
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__R>(),
                     )
-                }
+                })
             }
 
             /// Stores `value` in the field `field` names, with one store. It
             /// runs none of the host's checks.
+            ///
+            /// For a field marked `#[ct_field(as = Type)]` it converts `value`
+            /// to the field's integer with `From`.
             #[inline(always)]
-            pub fn set<__S, __T>(&self, field: ::control_table::Field<__S, __T>, value: __T)
-            where
+            pub fn set<__S, __T, __R>(
+                &self,
+                field: ::control_table::Field<__S, __T, __R>,
+                value: __T,
+            ) where
                 __S: ::control_table::SectionOf<#table_ty>,
-                __T: ::control_table::Scalar,
+                __R: ::control_table::Scalar + ::core::convert::From<__T>,
             {
                 // SAFETY: as `get`.
                 unsafe {
                     ::control_table::map::store_field(
-                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__T>(),
-                        value,
+                        self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__R>(),
+                        __R::from(value),
                     )
                 }
             }

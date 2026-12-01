@@ -33,6 +33,8 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     }
 
     let new_variant = default_variant.or_else(|| variant_idents.first().copied());
+    // An enum with no variants gets neither `new()` nor `TypeRules`, so it
+    // cannot be a field: a field needs a starting value.
     let new_impl = new_variant.map(|v| {
         quote! {
             #[allow(clippy::new_without_default)]
@@ -41,6 +43,19 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 pub const fn new() -> Self {
                     Self::#v
                 }
+            }
+
+            // SAFETY: `ALLOWED` lists every variant of this `#[repr(u8)]`
+            // enum, as for `HasAllowed`.
+            unsafe impl ::control_table::TypeRules for #enum_ty {
+                const INIT: Self = Self::#v;
+                const ALLOWED: ::core::option::Option<&'static [u8]> =
+                    ::core::option::Option::Some(<Self>::ALLOWED);
+                const MASK: ::core::option::Option<u32> = ::core::option::Option::None;
+                const KIND: ::control_table::descriptor::FieldKind =
+                    ::control_table::descriptor::FieldKind::Enum(
+                        <Self as ::control_table::HasAllowed>::VARIANTS,
+                    );
             }
         }
     });

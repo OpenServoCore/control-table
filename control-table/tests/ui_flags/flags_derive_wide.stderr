@@ -1,0 +1,5 @@
+error[E0080]: evaluation panicked: A `Flags` type must be 1, 2 or 4 bytes, the size of its bits, and aligned to its size. Give it bits of `u8`, `u16` or `u32`.
+ --> tests/ui_flags/flags_derive_wide.rs:7:27
+  |
+7 |     #[derive(Copy, Clone, control_table::Flags)]
+  |                           ^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed here
