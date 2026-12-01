@@ -27,6 +27,8 @@ jobs:
         run: cargo clippy --workspace --tests --features control-table/defmt -- -D warnings
       - name: cargo clippy --features bitflags
         run: cargo clippy --workspace --tests --features control-table/bitflags -- -D warnings
+      - name: cargo clippy --features host
+        run: cargo clippy --workspace --tests --examples --features control-table/host,control-table/bitflags -- -D warnings
       - name: cargo build
         run: cargo build --workspace
       # The derive crate's doc tests turn the `bitflags` feature on for the
@@ -35,8 +37,12 @@ jobs:
         run: cargo test -p control-table -- --skip derive_compile_fail --skip safe_api_compile_fail
       - name: cargo test --features bitflags
         run: cargo test --workspace --features control-table/bitflags -- --skip derive_compile_fail --skip safe_api_compile_fail --skip flags_compile_fail
+      - name: cargo test --features host
+        run: cargo test -p control-table --features host -- --skip derive_compile_fail --skip safe_api_compile_fail
+      - name: cargo test --features bitflags,host
+        run: cargo test --workspace --features control-table/bitflags,control-table/host -- --skip derive_compile_fail --skip safe_api_compile_fail --skip flags_compile_fail
       - name: cargo doc (warnings and missing docs denied)
-        run: cargo doc --workspace --no-deps --features control-table/bitflags
+        run: cargo doc --workspace --no-deps --features control-table/bitflags,control-table/host
         env:
           RUSTDOCFLAGS: -D warnings -D missing_docs
       - name: run the examples
@@ -45,16 +51,19 @@ jobs:
           cargo run --example staged
           cargo run --example hooks
           cargo run --example flags --features control-table/bitflags
+          cargo run --example export --features control-table/host
       - name: Install Rust 1.92 (rust-version)
         uses: dtolnay/rust-toolchain@1.92
       - name: cargo build on rust-version
-        run: cargo +1.92 build --workspace
+        run: |
+          cargo +1.92 build --workspace
+          cargo +1.92 build --workspace --features control-table/host
 
   nightly:
     name: nightly, all features
     runs-on: ubuntu-latest
     env:
-      FEATURES: control-table/fn-align,control-table/defmt,control-table/bitflags
+      FEATURES: control-table/fn-align,control-table/defmt,control-table/bitflags,control-table/host
     steps:
       - uses: actions/checkout@v4
       # rust-src: three ui fixtures quote lines of core's source in their error.
