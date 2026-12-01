@@ -644,11 +644,12 @@ fn is_primitive(name: &str) -> bool {
     PRIMITIVE_INTS.contains(&name) || matches!(name, "f32" | "f64")
 }
 
-/// A primitive, `bool`, or an array of them: a type that means the same in
-/// any module.
+/// A primitive, `bool`, or an array of them with a literal length: a type
+/// that means the same in any module. A length that names a constant does
+/// not, so such an array is spelled through `FieldType`.
 fn is_primitive_type(ty: &Type) -> bool {
     match ty {
-        Type::Array(arr) => is_primitive_type(&arr.elem),
+        Type::Array(arr) => matches!(&arr.len, syn::Expr::Lit(_)) && is_primitive_type(&arr.elem),
         Type::Path(tp) => tp
             .path
             .get_ident()
