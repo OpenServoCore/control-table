@@ -933,6 +933,31 @@ pub trait RegisterFile: RegisterMap {
         staged.push_split(addr, head, tail)
     }
 
+    /// Stages `head` then `tail` at `addr` without checking them.
+    ///
+    /// For firmware that has already run
+    /// [`check_split`](RegisterFile::check_split) on a frame and decides
+    /// afterwards whether to store or to stage it.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::StagingFull`] when `staged` has no room. Nothing is staged
+    /// then.
+    ///
+    /// # Safety
+    ///
+    /// `head` and `tail` passed [`check_split`](RegisterFile::check_split) at
+    /// `addr` on this table type and have not changed since.
+    unsafe fn stage_split_unchecked(
+        &self,
+        addr: u16,
+        head: &[u8],
+        tail: &[u8],
+        staged: &mut StagedWrites<Self>,
+    ) -> Result<(), Error> {
+        staged.push_split(addr, head, tail)
+    }
+
     /// Stores every staged write, oldest first, then empties `staged`.
     ///
     /// Where two staged writes cover the same byte, the later one wins. The

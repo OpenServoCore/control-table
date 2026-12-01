@@ -118,7 +118,7 @@ Safe code cannot do any of these, because each one could break memory safety:
 
 A compare against another field of a different width fails the build.
 
-In a few places Rust's types cannot express a fast path that firmware needs. There I kept the fast path, marked it `unsafe` and wrote down the rule you have to follow. These are `store_split`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
+In a few places Rust's types cannot express a fast path that firmware needs. There I kept the fast path, marked it `unsafe` and wrote down the rule you have to follow. These are `store_split`, `stage_split_unchecked`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
 
 These are the rules you meet first:
 

@@ -552,6 +552,11 @@
 //!   store instruction and an interrupt cannot split an instruction. Rust's
 //!   memory model does not cover this case, so it is a rule about the
 //!   machine.
+//! - [`RegisterFile::stage_split_unchecked`] stages bytes without any
+//!   check, for firmware that ran `check_split` on a frame and decides
+//!   afterwards whether to store or to stage it. Give it only bytes that
+//!   passed `check_split` at the same address on the same table type and
+//!   have not changed since.
 //! - The cell's `as_ptr` and [`RegisterMap::base`] return a raw pointer to
 //!   the table. Make a reference into the table, shared or `&mut`, only while
 //!   no other context can touch it, for example before interrupts are on.

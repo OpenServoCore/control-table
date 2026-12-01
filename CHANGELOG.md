@@ -14,7 +14,7 @@ The first release of `control-table` and `control-table-derive`.
 - Typed access on the cell with `get` and `set` and a `Field` token per field from a generated `field` module. Each call is one atomic load or store of the whole field. Array tokens have `at` and `elems`.
 - Byte access by address and length through `RegisterFile`: `read`, `span`, `write`, `write_split`, `check_split` and the `unsafe` `store_split`. The safe methods load and store each field of up to 4 bytes whole.
 - Field checks in `#[ct_field(...)]`: `access = ro`, `skip`, `lt`, `le`, `gt`, `ge`, `eq`, `ne`, `bits`, `max_ones`, `within`, `abs` and `off_pair`. `bool` and `Enum` fields, and each element of an array of them, get a value check on their own.
-- Staged writes with `StagedWrites`, `Snapshot`, `stage`, `stage_split`, `revert_to`, `iter_all`, `iter_from` and `commit_staged`. A buffer carries the type of its table. The buffer size is set with `CONTROL_TABLE_STAGE_DATA_CAP` and `CONTROL_TABLE_STAGE_ENTRY_CAP`.
+- Staged writes with `StagedWrites`, `Snapshot`, `stage`, `stage_split`, the `unsafe` `stage_split_unchecked`, `revert_to`, `iter_all`, `iter_from` and `commit_staged`. A buffer carries the type of its table. The buffer size is set with `CONTROL_TABLE_STAGE_DATA_CAP` and `CONTROL_TABLE_STAGE_ENTRY_CAP`.
 - Write hooks with `#[ct_field(hook = ...)]` and `dispatch_events`, on the cell and on the plain table.
 - An `addr` module with a `u16` constant per field, and `FIELDS` descriptors for host tools.
 - `unsafe` traits `RegisterMap`, `HasAllowed`, `Scalar` and `SectionOf`, which only the derives implement.

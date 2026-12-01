@@ -184,6 +184,23 @@ fn check_then_unchecked_store_equals_write() {
 }
 
 #[test]
+fn check_then_unchecked_stage_equals_stage() {
+    let cell = RegsCell::new();
+    let mut staged = StagedWrites::<RegsCell>::new();
+    let (head, tail) = ([70u8, 1], [1u8, 3]);
+    cell.check_split(a::MAX_RATIO, &head, &tail).unwrap();
+    // SAFETY: these bytes just passed `check_split` at this address on this
+    // cell's table type.
+    unsafe { cell.stage_split_unchecked(a::MAX_RATIO, &head, &tail, &mut staged) }.unwrap();
+    assert_eq!(cell.get(f::MAX_RATIO), 0);
+    assert!(staged.iter_all().eq([(a::MAX_RATIO, &[70u8, 1, 1, 3][..])]));
+    cell.commit_staged(&mut staged);
+    let mut got = [0u8; 4];
+    cell.read(a::MAX_RATIO, &mut got).unwrap();
+    assert_eq!(got, [70, 1, 1, 3]);
+}
+
+#[test]
 fn staged_writes_belong_to_their_table() {
     let cell = RegsCell::new();
     let mut staged = StagedWrites::<RegsCell>::new();
