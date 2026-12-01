@@ -100,7 +100,7 @@ impl<'a> View<'a> {
             return Ok(unsafe { load_le4(self.o1.as_ptr().add(lo - o_lo), len) });
         }
         // SAFETY: as the first load.
-        Ok(unsafe { self.read_mixed(lo, len, o_lo, split, o_hi) })
+        Ok(unsafe { self.read_mixed(lo, len, o_lo, split) })
     }
 
     /// A unit the overlay covers in part, or across the seam: the live unit
@@ -110,28 +110,17 @@ impl<'a> View<'a> {
     ///
     /// As [`View::read_fixed`], bounds checked there.
     #[cold]
-    unsafe fn read_mixed(
-        &self,
-        lo: usize,
-        len: usize,
-        o_lo: usize,
-        split: usize,
-        o_hi: usize,
-    ) -> [u8; 4] {
+    unsafe fn read_mixed(&self, lo: usize, len: usize, o_lo: usize, split: usize) -> [u8; 4] {
         // SAFETY: forwarded.
         let mut out = unsafe { load_atomic(self.base.add(lo).cast_mut(), len) };
-        let mut a = lo.max(o_lo);
-        let end = (lo + len).min(o_hi);
-        while a < end {
-            let b = if a < split {
-                self.o1.get(a - o_lo)
-            } else {
-                self.o2.get(a - split)
-            };
-            if let (Some(slot), Some(b)) = (out.get_mut(a - lo), b) {
-                *slot = *b;
+        for (part, at) in [(self.o1, o_lo), (self.o2, split)] {
+            let a = lo.max(at);
+            let n = (lo + len).min(at + part.len()).saturating_sub(a);
+            let dst = out.get_mut(a - lo..).and_then(|d| d.get_mut(..n));
+            let src = part.get(a - at..).and_then(|s| s.get(..n));
+            if let (Some(d), Some(s)) = (dst, src) {
+                d.copy_from_slice(s);
             }
-            a += 1;
         }
         out
     }

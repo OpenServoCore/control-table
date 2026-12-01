@@ -3,10 +3,10 @@
 // behave the same.
 
 #[cfg(feature = "tinyslice")]
-pub(crate) use tinyslice::{contains, copy_at_most, copy_nonoverlapping};
+pub(crate) use tinyslice::{contains, copy_at_most, copy_from_split, copy_nonoverlapping};
 
 #[cfg(not(feature = "tinyslice"))]
-pub(crate) use standard::{contains, copy_at_most, copy_nonoverlapping};
+pub(crate) use standard::{contains, copy_at_most, copy_from_split, copy_nonoverlapping};
 
 #[cfg(not(feature = "tinyslice"))]
 mod standard {
@@ -24,6 +24,13 @@ mod standard {
         let n = dst.len().min(src.len()).min(MAX);
         dst[..n].copy_from_slice(&src[..n]);
         n
+    }
+
+    #[inline(always)]
+    pub(crate) fn copy_from_split<T: Copy>(dst: &mut [T], head: &[T], tail: &[T]) {
+        let (a, b) = dst.split_at_mut(head.len());
+        a.copy_from_slice(head);
+        b.copy_from_slice(tail);
     }
 
     #[inline(always)]

@@ -231,9 +231,9 @@ pub(crate) fn seam_split<'a>(
     let (trail, post) = tail
         .split_at_checked((4 - off).min(tail.len()))
         .unwrap_or((tail, &[]));
-    let k = slice::copy_at_most::<u8, 4>(word, lead);
-    slice::copy_at_most::<u8, 4>(word.get_mut(k..).unwrap_or(&mut []), trail);
-    (pre, lead.len() + trail.len(), post)
+    let n = lead.len() + trail.len();
+    slice::copy_from_split(word.get_mut(..n).unwrap_or(&mut []), lead, trail);
+    (pre, n, post)
 }
 
 /// One contiguous run of [`store_units`]: hand each unit to
