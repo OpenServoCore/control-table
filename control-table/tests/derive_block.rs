@@ -100,7 +100,7 @@ fn ct_fields_int_kind_and_ro_flag() {
 // shape the derive emits) so `read_fixed` stays in bounds.
 #[repr(C)]
 #[derive(Block)]
-struct Checks {
+pub struct Checks {
     #[ct_field(le = 100u8)]
     ratio: u8,
     #[ct_field(ge = -5i8, le = 5i8, abs)]
@@ -179,7 +179,7 @@ mod off_pair {
     // other and inside 100..=200, or both 0.
     #[repr(C)]
     #[derive(Block)]
-    struct Span {
+    pub struct Span {
         #[ct_field(within = (100i16, 200i16), lt = &ot::addr::span::HI, off_pair)]
         lo: i16,
         #[ct_field(within = (100i16, 200i16), gt = &ot::addr::span::LO, off_pair)]
@@ -387,4 +387,28 @@ fn new_zero_initializes() {
     assert_eq!(v.b, 0);
     assert!(!v.c);
     assert_eq!(v.d, 0);
+}
+
+// A type passed through a `macro_rules` `$t:ty` reaches the derive grouped.
+macro_rules! typed_block {
+    ($t:ty) => {
+        #[repr(C)]
+        #[derive(Block)]
+        struct Typed {
+            mode: $t,
+            modes: [$t; 2],
+            #[ct_field(access = ro)]
+            ro_modes: [$t; 2],
+            #[ct_field(skip)]
+            spare: $t,
+        }
+    };
+}
+typed_block!(Mode);
+
+#[test]
+fn a_macro_typed_enum_field_has_one_rule_per_byte() {
+    let addrs: Vec<u16> = Typed::CT_ALLOWED_RULES.iter().map(|r| r.addr).collect();
+    assert_eq!(addrs, [0, 1, 2]);
+    assert!(Typed::CT_ALLOWED_RULES.iter().all(|r| r.allowed == [0, 1]));
 }

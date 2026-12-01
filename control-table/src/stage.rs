@@ -1,4 +1,5 @@
 use crate::Error;
+use core::marker::PhantomData;
 
 /// Bytes of staged data a [`StagedWrites`] holds, summed over its writes.
 ///
@@ -58,10 +59,9 @@ pub struct Snapshot {
     pub(crate) entries: u16,
 }
 
+#[cfg(test)]
 impl Snapshot {
     /// Start-of-buffer snapshot: `iter_from(&ZERO)` walks every staged entry.
-    /// Used by `commit_staged` to flush the full buffer through the same
-    /// path as range commits.
     pub(crate) const ZERO: Snapshot = Snapshot {
         data: 0,
         entries: 0,
@@ -76,17 +76,23 @@ impl Snapshot {
 /// It holds up to [`STAGE_ENTRY_CAP`] writes and [`STAGE_DATA_CAP`] bytes in
 /// all. It is plain data with no reference to a table, so you can keep it in a
 /// `static` or on the stack. See [Staged writes](crate#staged-writes).
-pub struct StagedWrites {
+///
+/// `M` is the type of the table it was staged on, the generated
+/// `<Table>Cell`. Only that table type can stage into it and commit it, and
+/// only its `stage` methods add to it, after their checks.
+pub struct StagedWrites<M: ?Sized> {
     pub(crate) data: heapless::Vec<u8, STAGE_DATA_CAP>,
     pub(crate) entries: heapless::Vec<StagedEntry, STAGE_ENTRY_CAP>,
+    _table: PhantomData<fn(&M)>,
 }
 
-impl StagedWrites {
+impl<M: ?Sized> StagedWrites<M> {
     /// Returns an empty buffer.
     pub const fn new() -> Self {
         Self {
             data: heapless::Vec::new(),
             entries: heapless::Vec::new(),
+            _table: PhantomData,
         }
     }
 
@@ -119,28 +125,15 @@ impl StagedWrites {
         self.entries.truncate(snap.entries as usize);
     }
 
-    /// Adds `src` at `addr` as one staged write, without any check.
-    ///
-    /// [`RegisterFile::stage`](crate::RegisterFile::stage) checks the bytes
-    /// against a table and then calls this. Calling it yourself skips those
-    /// checks, and [`commit_staged`](crate::RegisterFile::commit_staged)
-    /// stores whatever is in the buffer. Use it only for bytes you have
-    /// checked another way (see
-    /// [Concurrency and safety](crate#concurrency-and-safety)).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::StagingFull`] when the bytes or one more write do not fit.
-    /// Nothing is staged then.
-    pub fn push(&mut self, addr: u16, src: &[u8]) -> Result<(), Error> {
+    // One staged write at `addr`, without any check: `stage_split` checks
+    // first. `StagingFull` when the bytes or one more write do not fit, and
+    // nothing is staged then.
+    pub(crate) fn push(&mut self, addr: u16, src: &[u8]) -> Result<(), Error> {
         self.push_split(addr, src, &[])
     }
 
-    /// Like [`push`](Self::push), with the source in two pieces.
-    ///
-    /// `head` and `tail` become one staged write at `addr`, `tail` right after
-    /// `head`.
-    pub fn push_split(&mut self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
+    // As `push`, `tail` right after `head`.
+    pub(crate) fn push_split(&mut self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
         let data_off = self.data.len();
         let total = head.len() + tail.len();
         if data_off + total > STAGE_DATA_CAP || self.entries.is_full() {
@@ -165,7 +158,13 @@ impl StagedWrites {
 
     /// Returns every staged write as `(addr, bytes)`, oldest first.
     pub fn iter_all(&self) -> impl Iterator<Item = (u16, &[u8])> + '_ {
-        self.iter_from(&Snapshot::ZERO)
+        // `get` keeps the walk free of a panic path; every entry's range is
+        // inside `data` by construction.
+        self.entries.iter().map(|e| {
+            let lo = e.data_off as usize;
+            let hi = lo + e.len as usize;
+            (e.addr, self.data.get(lo..hi).unwrap_or(&[]))
+        })
     }
 
     /// Returns the writes staged after `snap` as `(addr, bytes)`, oldest
@@ -196,7 +195,7 @@ unsafe fn copy_bytes(dst: *mut u8, src: &[u8]) {
     }
 }
 
-impl Default for StagedWrites {
+impl<M: ?Sized> Default for StagedWrites<M> {
     fn default() -> Self {
         Self::new()
     }
@@ -208,7 +207,7 @@ mod tests {
 
     #[test]
     fn push_split_lands_contiguously_and_rejects_whole() {
-        let mut s = StagedWrites::new();
+        let mut s = StagedWrites::<()>::new();
         s.push_split(7, &[1, 2, 3], &[4, 5]).unwrap();
         s.push(9, &[6]).unwrap();
         assert!(s.iter_all().eq([(7, &[1, 2, 3, 4, 5][..]), (9, &[6][..])]));
@@ -226,7 +225,7 @@ mod tests {
 
     #[test]
     fn entry_cap_rejects_with_nothing_staged() {
-        let mut s = StagedWrites::new();
+        let mut s = StagedWrites::<()>::new();
         for a in 0..STAGE_ENTRY_CAP as u16 {
             s.push(a, &[1]).unwrap();
         }

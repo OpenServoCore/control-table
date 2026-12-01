@@ -1,4 +1,5 @@
-// The README example: a one-section table, checked writes, a staged write.
+// The README example: a one-section table on a cell, checked host writes,
+// typed reads with field tokens, and a staged write.
 //
 // cargo run --example basic
 
@@ -21,7 +22,8 @@ pub struct Limits {
     pub mode: Mode,
 }
 
-// The Table derive finds each section's addresses in a module named after its field.
+// The Table derive finds each section's `addr` and `field` modules in a module
+// named after its field.
 mod config {
     use super::Limits;
     use control_table::Section;
@@ -44,9 +46,10 @@ pub struct Regs {
 fn main() {
     let regs = RegsCell::new();
     let a = addr::config::limits::MAX_RATIO;
+    let f = field::config::limits::MAX_RATIO;
 
     regs.write(a, &[80]).unwrap();
-    assert_eq!(regs.read(a, 1).unwrap(), &[80]);
+    assert_eq!(regs.get(f), 80);
     let too_big = regs.write(a, &[200]);
     assert_eq!(
         too_big,
@@ -60,8 +63,11 @@ fn main() {
     regs.stage(a, &[60], &mut staged).unwrap();
     regs.stage(addr::config::limits::MODE, &[Mode::Run as u8], &mut staged)
         .unwrap();
-    assert_eq!(regs.read(a, 1).unwrap(), &[80]);
+    assert_eq!(regs.get(f), 80);
     regs.commit_staged(&mut staged);
-    assert_eq!(regs.read(a, 2).unwrap(), &[60, 1]);
+    let mut bytes = [0u8; 2];
+    regs.read(a, &mut bytes).unwrap();
+    assert_eq!(bytes, [60, 1]);
+    assert_eq!(regs.get(field::config::limits::MODE), Mode::Run);
     println!("max_ratio = 60, mode = Run");
 }

@@ -1,0 +1,21 @@
+error[E0277]: the trait bound `Config: SectionOf<other::Other>` is not satisfied
+ --> tests/ui_safe/field_wrong_table.rs:8:30
+  |
+8 |     let _ = other::OTHER.get(field::config::limits::MODE);
+  |                          --- ^^^^^^^^^^^^^^^^^^^^^^^^^^^ unsatisfied trait bound
+  |                          |
+  |                          required by a bound introduced by this call
+  |
+help: the trait `SectionOf<other::Other>` is not implemented for `Config`
+      but trait `SectionOf<Regs>` is implemented for it
+ --> tests/ui_safe/support/table.rs
+  |
+  | #[derive(control_table::Table)]
+  |          ^^^^^^^^^^^^^^^^^^^^
+  = help: for that trait implementation, expected `Regs`, found `other::Other`
+note: required by a bound in `OtherCell::get`
+ --> tests/ui_safe/support/table.rs
+  |
+  |     #[derive(control_table::Table)]
+  |              ^^^^^^^^^^^^^^^^^^^^ required by this bound in `OtherCell::get`
+  = note: this error originates in the derive macro `control_table::Table` (in Nightly builds, run with -Z macro-backtrace for more info)

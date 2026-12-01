@@ -40,7 +40,7 @@ mod table;
 ///     pub trim: i16,
 ///     #[ct_field(le = 100u8)]
 ///     pub max_ratio: u8,
-///     // A compare against another field: ratio <= max_ratio.
+///     // A compare against another field of the same width, ratio <= max_ratio.
 ///     #[ct_field(le = &motor::addr::motor::MAX_RATIO)]
 ///     pub ratio: u8,
 ///     pub mode: Mode,
@@ -104,6 +104,12 @@ mod table;
 /// - The struct name is unique in the crate. The derive defines a hidden
 ///   `#[macro_export]` macro named after the crate and the struct.
 ///
+/// Every field that is not skipped gets an address constant and a field
+/// token. The cell's `get`
+/// and `set` take only the token of a field of 1, 2 or 4 bytes (a
+/// `control_table::Scalar` type) or of one array element. A wider field moves
+/// through the byte methods.
+///
 /// # Field attribute `#[ct_field(...)]`
 ///
 /// Keys are separated by commas, as in `#[ct_field(ge = 1u8, le = 9u8)]`.
@@ -118,7 +124,7 @@ mod table;
 /// | `max_ones = N` | At most `N` bits of the field are set. |
 /// | `within = (LO, HI)` | `LO <= field <= HI`, as one rule. `LO` and `HI` each follow the rules for `V`. A constant must fit in `i16`, or the build fails. |
 /// | `abs` | Every compare on the field uses absolute values on both sides, so `le = 5i8, abs` means `-5 <= field <= 5`. It works on signed fields only and has no effect on an unsigned one. It cannot be used with `within`. |
-/// | `off_pair` | Every compare on the field also passes while this field and its partner both read 0. The partner is the other half of the pair aligned to twice the field width, at address `addr ^ width`. Use it for a pair of limits where both 0 means "off". |
+/// | `off_pair` | Every compare on the field also passes while this field and its partner both read 0. The partner is the other half of the pair aligned to twice the field width, at address `addr ^ width`, and it must be one field of the same width. Use it for a pair of limits where both 0 means "off". |
 /// | `hook = method` | Call `method` of the block's hook trait when a write covers the field. Needs `#[ct_block(hooks = Trait)]`. |
 /// | `hook = Trait::method` | The same, with the trait named in place. |
 ///
@@ -128,9 +134,9 @@ mod table;
 ///   to `i32`. Give a literal the field's type so the cast keeps its value.
 /// - A reference to another field's address constant, like
 ///   `&config::addr::limits::MAX_RATIO`. The rule then compares against that
-///   field's current value. That field is read with this field's width and
-///   sign. The derive does not check that the types match, so give both
-///   fields the same type.
+///   field's current value, read with this field's width and sign. The other
+///   field must be one field of the same width, or the `Table` derive fails
+///   the build. I would give both fields the same type.
 ///
 /// More rules:
 ///
@@ -140,7 +146,9 @@ mod table;
 ///   and all must pass.
 /// - A `bool` field only takes 0 or 1, and an `Enum` field only takes its
 ///   variants. The derive adds these rules on its own for `rw` fields. An
-///   array of `bool` or of an enum gets no such rule.
+///   array of `bool` or of an enum, nested arrays included, gets one rule per
+///   element. Each of these bytes uses one of the table's 255 enum rule
+///   slots.
 /// - The field's descriptor takes `min` and `max` from compares with a
 ///   constant on the right. `gt` and `lt` are turned into inclusive bounds.
 ///   Only one constant bound per side is allowed, so `le = 10u8, lt = 20u8`
@@ -167,11 +175,17 @@ mod table;
 ///   It calls the hook of every hooked field that overlaps
 ///   `[abs_addr, abs_addr + len)`, with the block starting at `block_base`.
 ///   The section's `dispatch_events` calls it, so you normally call the
-///   table's instead.
+///   one on the cell or the table instead.
 /// - The field address constants, which appear in the section's `addr`
-///   module. Each is the field name in upper case, like `MAX_RATIO`.
-/// - Hidden constants (`CT_WRITABLE`, `CT_CMP_RULES`, `CT_ALLOWED_RULES`,
-///   `CT_FIELDS`) and a hidden macro that the `Section` derive reads.
+///   module, and the field tokens, which appear in its `field` module. Each
+///   is the field name in upper case, like `MAX_RATIO`. A token has the type
+///   `Field<Section, F>`, where `F` is the field's type. A skipped field gets
+///   neither.
+/// - Hidden items that the other derives use. These are the constants
+///   `CT_WRITABLE`, `CT_CMP_RULES`, `CT_ALLOWED_RULES`, `CT_FIELDS` and
+///   `CT_UNITS`, one `control_table::FieldType` impl per field, an
+///   `unsafe fn ct_dispatch_shared` for the cell's `dispatch_events`, and a
+///   macro that the `Section` derive reads.
 ///
 /// # Compile errors
 ///
@@ -187,6 +201,11 @@ mod table;
 /// - `within` without a `(lo, hi)` pair, `within` with `abs`, or a `within`
 ///   constant outside `i16`.
 /// - `off_pair` on a field without compare keys.
+///
+/// Three more errors come from the `Table` derive, since only the table knows
+/// every field. They are a compare against a field of another width, an
+/// `off_pair` partner of another width, and more than 255 enum or `bool`
+/// bytes. The `Table` docs quote the messages.
 /// - `hook = method` without `#[ct_block(hooks = ...)]`.
 /// - `access = reserved` (use `skip`), an unknown `access` value, or an
 ///   unknown key.
@@ -225,9 +244,8 @@ pub fn derive_block(input: TokenStream) -> TokenStream {
 /// - An enum with `#[repr(u8)]`. No other repr is accepted.
 /// - Unit variants only. Discriminants can be written out or left to count
 ///   up from 0.
-///
-/// I also derive `Copy` and `Clone`, so typed reads like
-/// `regs.with(|t| t.config.mode)` can return the value.
+/// - `Copy` and `Clone`, usually through `#[derive(Copy, Clone)]`. The cell's
+///   `get` and `set` move the value by copy.
 ///
 /// # Attributes
 ///
@@ -243,14 +261,23 @@ pub fn derive_block(input: TokenStream) -> TokenStream {
 ///   declaration order.
 /// - An impl of `control_table::HasAllowed`, with `ALLOWED` and `VARIANTS`
 ///   (the name and value of every variant, for descriptors).
+/// - An impl of `control_table::Scalar`, so the cell's `get` and `set` take
+///   the token of a field of this type.
 /// - `const fn new()`, which returns the `#[default]` variant, or the first
 ///   variant when none is marked. An enum with no variants gets no `new()`.
 ///
 /// # Compile errors
 ///
-/// - No `#[repr(u8)]`, or another repr like `u16` or `i8`.
-/// - The type is not an enum.
-/// - A variant has fields.
+/// - No `#[repr(u8)]`, or another repr like `u16` or `i8` ("Enum derive
+///   requires #[repr(u8)]").
+/// - The type is not an enum ("Enum can only be derived for enums").
+/// - A variant has fields ("Enum derive requires unit variants only").
+/// - The enum is not `Copy` (E0277, "the trait bound `Mode: Copy` is not
+///   satisfied").
+///
+/// `HasAllowed` is an `unsafe` trait, so a hand-written impl fails with
+/// E0200 ("the trait `HasAllowed` requires an `unsafe impl` declaration").
+/// Use the derive.
 #[proc_macro_derive(Enum, attributes(ct_enum))]
 pub fn derive_enum(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
@@ -301,6 +328,7 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 ///     assert_eq!(config::Config::SECTION_SIZE, 16);
 ///     assert_eq!(config::addr::ident::ID, 2);
 ///     assert_eq!(addr::config::ident::ID, 2);
+///     assert_eq!(field::config::ident::ID.addr(), 2);
 /// }
 /// ```
 ///
@@ -312,8 +340,8 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// - No padding, and the struct size equals `size`.
 /// - The section is in its own module, named after the table field that holds
 ///   it and reachable from the table's module. The derive puts an `addr`
-///   module next to the struct, and the `Table` derive re-exports it from
-///   there.
+///   and a `field` module next to the struct, and the `Table` derive
+///   re-exports them from there.
 /// - Each block type is in scope in that module by its bare name, for
 ///   example through `use super::Ident;`.
 ///
@@ -339,7 +367,12 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// - `pub mod addr` next to the struct, with one module per block field.
 ///   Each holds a `u16` constant per field of the block, like
 ///   `config::addr::ident::ID`. The values are table addresses.
-/// - Hidden items named `CT_*_ABS` that the `Table` derive reads.
+/// - `pub mod field` next to the struct, laid out the same way, with one
+///   `control_table::Field` token per field, like `config::field::ident::ID`.
+///   A token works on the cell of every table that holds this section.
+/// - Hidden items that the `Table` derive reads, the constants named
+///   `CT_*_ABS` and an `unsafe fn ct_dispatch_shared` for the cell's
+///   `dispatch_events`.
 ///
 /// # Compile errors
 ///
@@ -360,7 +393,7 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 }
 
 /// Derives a table from a `#[repr(C)]` struct of sections, and the cell that
-/// holds it.
+/// shares it.
 ///
 /// ```
 /// use control_table::{Block, RegisterFile, RegisterMap, Table};
@@ -420,6 +453,7 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 ///     assert_eq!(<RegsCell as RegisterMap>::SIZE, 8);
 ///     assert_eq!(addr::control::goal::TARGET, 4);
 ///     REGS.write(addr::control::goal::TARGET, &500u16.to_le_bytes()).unwrap();
+///     assert_eq!(REGS.get(field::control::goal::TARGET), 500);
 ///     assert_eq!(Regs::FIELDS.len(), 3);
 /// }
 /// ```
@@ -434,10 +468,13 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 /// - Each section's `base` equals its byte offset in the table.
 /// - Each section's module is named after its field and is reachable from
 ///   the table's module (see `Section`).
-/// - At most 255 compare rules and 255 enum and `bool` rules in the whole
-///   table.
-/// - Do not name the table `T`. The generated impls use `T` as a type
-///   parameter.
+/// - At most 255 compare rules and 255 enum and `bool` bytes in the whole
+///   table. Each element of a `bool` or enum array counts as one byte.
+/// - Every compare against another field (`le = &addr` and the like) names
+///   one field of the guarded field's width, and every `off_pair` partner is
+///   one field of the guarded field's width.
+/// - The target has `AtomicU16` and `AtomicU32`, aligned like `u16` and
+///   `u32`.
 ///
 /// # Table attribute `#[ct_table(...)]`
 ///
@@ -452,30 +489,44 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 ///
 /// # What it generates
 ///
-/// For a table struct `Regs`:
+/// For a table struct `Regs`, on `Regs` itself (the plain table):
 ///
-/// - `pub struct RegsCell`, a `#[repr(transparent)]` wrapper around
-///   `UnsafeCell<Regs>`. It is `Sync`, so it can go in a `static`. It has:
-///   - `const fn new()`.
-///   - `unsafe fn table(&self) -> &Regs`. The caller keeps the rules in the
-///     crate's "Concurrency and safety" section for as long as the reference
-///     lives.
-///   - `RegisterMap`, so it has the `RegisterFile` byte methods.
-///   - `RegionStorage<Regs>` and `RegionStorageRaw<Regs>`, for typed access.
-/// - An impl of `control_table::Region` for `Regs`.
-/// - `const FIELDS: [FieldDesc; N]` on `Regs`, the descriptor of every field
-///   that is not skipped, with table addresses, in address order.
-/// - `const fn new()` on `Regs`.
-/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`
-///   on `Regs`. It calls the hook of every hooked field that overlaps
-///   `[abs_addr, abs_addr + len)`, with the field's current value. Call it
-///   after a write or a commit, for example
-///   `REGS.with(|t| t.dispatch_events(addr, len, &mut hooks))`.
-/// - `pub mod addr` next to the table, which re-exports each section's
-///   `addr` module under the section's field name, like
-///   `addr::config::ident::ID`.
-/// - Hidden constants (`WRITABLE_WORDS`, the rule arrays) that the
-///   `RegisterMap` impl uses.
+/// - `const fn new()`.
+/// - `fn as_bytes(&self) -> &[u8; SIZE]`, the register map as bytes.
+/// - `fn share(&mut self) -> &RegsCell`, the table as a cell for as long as
+///   the exclusive borrow lasts, for the `RegisterFile` byte methods.
+/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`.
+///   It calls the hook of every hooked field that overlaps
+///   `[abs_addr, abs_addr + len)`, with the field's current value.
+/// - `const FIELDS: [FieldDesc; N]`, the descriptor of every field that is
+///   not skipped, with table addresses, in address order.
+///
+/// `pub struct RegsCell`, a `#[repr(transparent)]` wrapper around
+/// `UnsafeCell<Regs>`. It is `Sync`, so it can go in a `static`. It has:
+///
+/// - `const fn new()` and `const fn from_table(table: Regs)`.
+/// - `fn get_mut(&mut self) -> &mut Regs` and `fn into_inner(self) -> Regs`.
+/// - `fn get<S, T>(&self, field: Field<S, T>) -> T` and
+///   `fn set<S, T>(&self, field: Field<S, T>, value: T)`, where
+///   `S: SectionOf<Regs>` and `T: Scalar`. Each is one atomic load or store
+///   of the whole field. `set` runs none of the host's checks.
+/// - `fn as_ptr(&self) -> *mut Regs`, for DMA or raw access. Access through
+///   it is `unsafe`, and the crate docs give its rules.
+/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`,
+///   like the one on `Regs`, which loads each hooked field with loads of the
+///   field's own width.
+/// - An impl of `RegisterMap`, so it has the `RegisterFile` byte methods.
+///
+/// Next to the table:
+///
+/// - `pub mod addr`, which re-exports each section's `addr` module under the
+///   section's field name, like `addr::config::ident::ID`.
+/// - `pub mod field`, which re-exports each section's `field` module the
+///   same way, like `field::config::ident::ID`.
+/// - An `unsafe impl SectionOf<Regs>` for each section type, after the
+///   build checks that the section sits at its `base`.
+/// - Hidden constants (`WRITABLE_WORDS`, `UNIT_START_WORDS`, the rule
+///   arrays) that the `RegisterMap` impl uses.
 ///
 /// # Compile errors
 ///
@@ -483,11 +534,41 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 ///   repr.
 /// - The type is not a struct with named fields.
 /// - `size` is missing, or a key is unknown.
-/// - The struct size is not `size`, or the struct has padding.
+/// - The struct size is not `size` ("Table struct size does not equal its
+///   declared size"), or the struct has padding ("Table struct has repr(C)
+///   padding").
 /// - A section's `base` is not its offset ("section base must equal its byte
 ///   offset in the table").
-/// - A section goes past the end of the table.
-/// - More than 255 rules of one kind ("rule index must fit a u8").
+/// - A section goes past the end of the table ("section extends past the
+///   table end"), or two sections overlap ("sections overlap within the
+///   table").
+/// - More than 255 compare rules ("rule index must fit a u8").
+/// - More than 255 enum and `bool` bytes ("more than 255 host-writable bool
+///   or enum bytes: each one, array elements included, takes one of the
+///   table's 255 allowed rules").
+/// - A compare against a field of another width ("a compare rule's register
+///   side is not one field of the guarded field's width"), or an `off_pair`
+///   partner of another width ("an off-pair rule's partner is not one field
+///   of the guarded field's width").
+/// - A target where `AtomicU16` or `AtomicU32` is aligned unlike `u16` or
+///   `u32` ("the shared cell needs AtomicU16 and AtomicU32 aligned like u16
+///   and u32 on this target").
+///
+/// Using the cell wrong fails to compile too:
+///
+/// - `get` or `set` with the token of a field wider than 4 bytes (E0277,
+///   "the trait bound `u64: Scalar` is not satisfied").
+/// - A token from another table (E0277, "the trait bound
+///   `Config: SectionOf<other::Other>` is not satisfied").
+/// - Writes staged on another table's cell (E0308, "expected
+///   `&mut StagedWrites<RegsCell>`, found `&mut StagedWrites<OtherCell>`").
+/// - `store_split` outside an `unsafe` block (E0133, "call to unsafe
+///   function `store_split` is unsafe and requires unsafe block").
+/// - A hand-made token (E0133, "call to unsafe function
+///   `control_table::Field::<S, T>::new` is unsafe and requires unsafe
+///   block").
+/// - A hand-written `impl RegisterMap` (E0200, "the trait `RegisterMap`
+///   requires an `unsafe impl` declaration").
 #[proc_macro_derive(Table, attributes(ct_table))]
 pub fn derive_table(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);

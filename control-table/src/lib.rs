@@ -5,8 +5,13 @@
 //! holds a typed field. Some fields are read-only, some only take certain
 //! values, and some writes should wait and be applied together later. This
 //! crate gives you that table from a few structs and four derive macros. Your
-//! firmware code uses the fields by name, and the host uses the same bytes by
-//! address.
+//! firmware code reads and sets the fields by name, and the host uses the same
+//! bytes by address.
+//!
+//! I wrote it for small chips that run a fast control loop, where the main
+//! loop and the interrupt handlers all use the same table. No call takes a
+//! lock, and reading or setting a field is one load or one store. The
+//! [Design choices](#design-choices) section at the end has the full contract.
 //!
 //! # The model
 //!
@@ -27,14 +32,21 @@
 //! The **register map** is the table seen as a flat run of bytes, from address
 //! 0 to the table size. The host only sees the register map.
 //!
-//! For a table struct `Regs`, the derives generate:
+//! For a table struct `Regs`, you get:
 //!
-//! - `RegsCell`, which holds a `Regs` and is what you put in a `static`. It
-//!   implements [`RegisterMap`], so it has the byte methods of
-//!   [`RegisterFile`] (`read`, `write`, `stage`, `commit_staged`). It also
-//!   implements [`RegionStorage`] for typed access from firmware code.
+//! - `Regs` itself, which stays a plain struct. You can own it, borrow it and
+//!   change its fields like any other struct. The derive adds `as_bytes`,
+//!   `share` and `dispatch_events` to it.
+//! - `RegsCell`, which holds a `Regs` that several contexts share, for example
+//!   in a `static`. Every method on it takes `&self`. It has `get` and `set`
+//!   for typed access from firmware code, and it implements [`RegisterMap`],
+//!   so it has the byte methods of [`RegisterFile`] (`read`, `write`, `stage`,
+//!   `commit_staged` and the rest) for the host side.
 //! - An `addr` module next to the table, with one `u16` constant per field,
 //!   for example `addr::config::limits::MAX_RATIO`.
+//! - A `field` module next to the table, with one [`Field`] token per field,
+//!   for example `field::config::limits::MAX_RATIO`. A token is what `get` and
+//!   `set` take.
 //! - `Regs::FIELDS`, a list of [`FieldDesc`] (name, address, width, kind,
 //!   bounds) that a host tool can export.
 //! - `const fn new()` on every block, section and table, and on the cell.
@@ -69,8 +81,9 @@
 //!     pub mode: Mode,
 //! }
 //!
-//! // The Table derive looks for each section's `addr` module in a module
-//! // named after the table field, so each section goes in its own module.
+//! // The Table derive looks for each section's `addr` and `field` modules in
+//! // a module named after the table field, so each section goes in its own
+//! // module.
 //! mod config {
 //!     use super::Limits;
 //!     use control_table::Section;
@@ -96,7 +109,7 @@
 //!     let a = addr::config::limits::MAX_RATIO;
 //!
 //!     REGS.write(a, &[80]).unwrap();
-//!     assert_eq!(REGS.read(a, 1).unwrap(), &[80]);
+//!     assert_eq!(REGS.get(field::config::limits::MAX_RATIO), 80);
 //!
 //!     let too_big = REGS.write(a, &[200]);
 //!     assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
@@ -112,8 +125,8 @@
 //!
 //! # Laying out a table
 //!
-//! - Put `#[repr(C)]` on every block, section and table, and `#[repr(u8)]` on
-//!   every enum.
+//! - Put `#[repr(C)]` on every block, section and table. Put `#[repr(u8)]` and
+//!   `#[derive(Copy, Clone)]` on every enum.
 //! - Leave no padding. Order the fields so each one is naturally aligned, or
 //!   fill the gaps with reserved fields like `_rsvd: [u8; 3]` marked
 //!   `#[ct_field(skip)]`. The derives refuse padding because the host can read
@@ -123,7 +136,7 @@
 //!   works the same way with `#[ct_table(skip)]`.
 //! - Put each section struct in its own module, named after the table field
 //!   that holds it, next to the table. The Table derive re-exports
-//!   `<field>::addr` from there.
+//!   `<field>::addr` and `<field>::field` from there.
 //! - In a section's module, bring each block type into scope by its bare name
 //!   (`use super::Limits;`).
 //! - Give every block struct a name that is unique in your crate. Each block
@@ -134,51 +147,25 @@
 //! A block field can be an integer (`u8` to `u128`, `i8` to `i128`, `usize`,
 //! `isize`), `f32`, `f64`, `bool`, an [`Enum`] type, or an array of those. I
 //! would stay with fixed-width types, since `usize` changes the layout from
-//! one target to another.
+//! one target to another. I would also keep the fields that the firmware
+//! shares between contexts at 4 bytes or less, since those are the ones that
+//! move whole (see [What a reader sees](#what-a-reader-sees)).
 //!
-//! # Reading and writing bytes
+//! # Two ways to hold a table
 //!
-//! [`RegisterFile`] gives the cell a memory-like interface for the host side.
-//! [`read`](RegisterFile::read) returns the bytes at an address.
-//! [`write`](RegisterFile::write) checks the bytes, then stores them. A write
-//! is refused, and the table is left untouched, in these cases, checked in
-//! this order:
+//! There are two ways to hold a table, and which one you pick depends on who
+//! uses it.
 //!
-//! 1. The span goes past the end of the map ([`Error::OutOfRange`]).
-//! 2. The span touches a byte that is not writable, like a read-only field, a
-//!    skipped field or a reserved tail ([`Error::AccessError`]).
-//! 3. A rule on a field that the span covers fails
-//!    ([`Error::ValidationError`]). Enum and `bool` rules run first, then the
-//!    compare rules, each in address order. The first failure is returned.
-//!
-//! A write can start or end in the middle of a field. The rules then check the
-//! whole field, with the new bytes on top of the bytes already there.
-//!
-//! The rules run only for the fields a write covers. A rule like
-//! `target <= max_ratio` is checked when `target` is written. Writing a lower
-//! `max_ratio` later does not check `target` again.
-//!
-//! The `_split` methods ([`write_split`](RegisterFile::write_split),
-//! [`stage_split`](RegisterFile::stage_split)) take the source bytes in two
-//! pieces, `head` then `tail`. You get the bytes in two pieces when a message
-//! read out of a ring buffer wraps around the end.
-//! [`check_split`](RegisterFile::check_split) and
-//! [`store_split`](RegisterFile::store_split) are the two halves of
-//! `write_split`, for when you need to do something between the check and the
-//! store.
-//!
-//! # Typed access from firmware
-//!
-//! The firmware side reads and writes fields by name, through
-//! [`RegionStorage`]. [`with`](RegionStorage::with) gives a `&Regs` to a
-//! closure, and [`with_mut`](RegionStorage::with_mut) gives a `&mut Regs`.
-//! These do not run the access checks or the rules. The compare rules are for
-//! the host, and Rust's types already keep a `bool` or enum field valid.
-//! [`RegionStorageRaw`] gives a raw pointer to the table, for DMA
-//! or for volatile access to one field.
+//! The **plain table** is the `Regs` struct itself. Use it when one context
+//! owns the table, or when you guard it with a lock of your own, like a
+//! `critical_section::Mutex<RefCell<Regs>>`. You read and change its fields
+//! with ordinary borrows, the same as any other struct. `as_bytes` returns
+//! the register map as a byte array. `share` takes `&mut self` and
+//! returns a `&RegsCell` for as long as that borrow lasts, so the host-side
+//! byte methods work on a plain table too.
 //!
 //! ```
-//! # use control_table::{Block, RegionStorage, RegisterFile, Table};
+//! # use control_table::{Block, Error, RegisterFile, Table, ValidationKind};
 //! # #[repr(C)]
 //! # #[derive(Block)]
 //! # pub struct Limits {
@@ -205,16 +192,150 @@
 //! #     pub config: config::Config,
 //! # }
 //! # fn main() {
-//! let regs = RegsCell::new();
+//! let mut regs = Regs::new();
+//! regs.config.limits.model = 0x0102;
+//! assert_eq!(regs.as_bytes(), &[0x02, 0x01, 0, 0]);
 //!
-//! // The firmware sets a read-only field. The host cannot write it.
-//! regs.with_mut(|t| t.config.limits.model = 0x0102);
-//! assert_eq!(regs.read(addr::config::limits::MODEL, 2).unwrap(), &[0x02, 0x01]);
-//!
-//! regs.write(addr::config::limits::MAX_RATIO, &[42]).unwrap();
-//! assert_eq!(regs.with(|t| t.config.limits.max_ratio), 42);
+//! // The byte methods run the same checks on a plain table.
+//! let a = addr::config::limits::MAX_RATIO;
+//! regs.share().write(a, &[80]).unwrap();
+//! let too_big = regs.share().write(a, &[200]);
+//! assert_eq!(too_big, Err(Error::ValidationError(ValidationKind::Compare)));
+//! assert_eq!(regs.config.limits.max_ratio, 80);
 //! # }
 //! ```
+//!
+//! The **shared cell** is `RegsCell`. Use it when the main loop and interrupt
+//! handlers use the same table without a lock. Put it in a `static`. Every
+//! method takes `&self`, and no method hands out a reference into the table.
+//! The firmware reads and sets fields with `get` and `set`, and the host side
+//! goes through the byte methods. [What a reader sees](#what-a-reader-sees)
+//! explains what a context that interrupts another one gets.
+//!
+//! You can move between the two. `RegsCell::from_table` wraps a plain table
+//! in a cell, `into_inner` takes it back out, and `get_mut` borrows the plain
+//! table through a `&mut RegsCell`.
+//!
+//! # Reading and setting a field
+//!
+//! The firmware reads and sets fields by name with `get` and `set` on the
+//! cell, and a [`Field`] token from the generated `field` module. A token
+//! knows the field's address and type, so `get` returns a value of the
+//! field's own type and `set` takes one. Each call is one load or one store
+//! of the whole field.
+//!
+//! `get` and `set` do not run the access checks or the rules. Read-only and
+//! compare rules are for the host, and the firmware can set any field. Rust's
+//! types already keep a `bool` or enum field valid.
+//!
+//! ```
+//! # use control_table::{Block, RegisterFile, Table};
+//! # #[repr(C)]
+//! # #[derive(Block)]
+//! # pub struct Limits {
+//! #     #[ct_field(access = ro)]
+//! #     pub model: u16,
+//! #     #[ct_field(le = 100u8)]
+//! #     pub max_ratio: u8,
+//! #     pub enabled: bool,
+//! #     pub points: [u16; 2],
+//! # }
+//! # mod config {
+//! #     use super::Limits;
+//! #     use control_table::Section;
+//! #     #[repr(C)]
+//! #     #[derive(Section)]
+//! #     #[ct_section(base = 0, size = 8)]
+//! #     pub struct Config {
+//! #         pub limits: Limits,
+//! #     }
+//! # }
+//! # #[repr(C)]
+//! # #[derive(Table)]
+//! # #[ct_table(size = 8)]
+//! # pub struct Regs {
+//! #     pub config: config::Config,
+//! # }
+//! static REGS: RegsCell = RegsCell::new();
+//!
+//! # fn main() {
+//! use field::config::limits as f;
+//!
+//! // The firmware sets a read-only field. The host cannot write it.
+//! REGS.set(f::MODEL, 0x0102);
+//! REGS.set(f::ENABLED, true);
+//! assert_eq!(REGS.get(f::MODEL), 0x0102);
+//! assert!(REGS.get(f::ENABLED));
+//!
+//! // An array field gives a token per element.
+//! for (i, point) in f::POINTS.elems().enumerate() {
+//!     REGS.set(point, 100 * i as u16);
+//! }
+//! assert_eq!(REGS.get(f::POINTS.at(1).unwrap()), 100);
+//!
+//! // The host sees the same bytes by address.
+//! let mut bytes = [0u8; 2];
+//! REGS.read(addr::config::limits::MODEL, &mut bytes).unwrap();
+//! assert_eq!(bytes, [0x02, 0x01]);
+//! # }
+//! ```
+//!
+//! A token for an array field has [`at`](Field::at), which returns the token
+//! of one element, and [`elems`](Field::elems), which walks them all.
+//! [`addr`](Field::addr) returns the same address as the field's `addr`
+//! constant.
+//!
+//! `get` and `set` take a field of 1, 2 or 4 bytes. Those are the [`Scalar`]
+//! types `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32` and `bool`, and every
+//! [`Enum`] type. A wider field, like a `u64`, has a token too, but `get` and
+//! `set` refuse it at compile time. Read it with the byte methods instead.
+//!
+//! A token only works on a cell whose table holds the token's section. A
+//! token from one table does not compile against another table's cell.
+//!
+//! # Reading and writing bytes
+//!
+//! [`RegisterFile`] gives the cell a memory-like interface for the host side.
+//! [`read`](RegisterFile::read) copies the bytes at an address into your
+//! buffer. [`write`](RegisterFile::write) checks the bytes, then stores them.
+//! A write is refused, and the table is left untouched, in these cases,
+//! checked in this order:
+//!
+//! 1. The span goes past the end of the map ([`Error::OutOfRange`]).
+//! 2. The span touches a byte that is not writable, like a read-only field, a
+//!    skipped field or a reserved tail ([`Error::AccessError`]).
+//! 3. A rule on a field that the span covers fails
+//!    ([`Error::ValidationError`]). Enum and `bool` rules run first, then the
+//!    compare rules, each in address order. The first failure is returned.
+//!
+//! A write can start or end in the middle of a field. The rules then check the
+//! whole field, with the new bytes on top of the bytes already there. The
+//! store works the same way. It loads the field, lays the new bytes over it
+//! and stores the field whole.
+//!
+//! `read` and `write` move each field of up to 4 bytes with one load or one
+//! store of the field's own width. So a host write never splits a field that
+//! a typed `get` in another context reads, and the other way around.
+//!
+//! The rules run only for the fields a write covers. A rule like
+//! `target <= max_ratio` is checked when `target` is written. Writing a lower
+//! `max_ratio` later does not check `target` again.
+//!
+//! [`span`](RegisterFile::span) returns a bounds-checked raw pointer to the
+//! bytes at an address, for DMA or for a copy you plan yourself. Reading
+//! through it is `unsafe`, and its rule is in
+//! [Design choices](#fast-paths-with-a-manual-rule).
+//!
+//! The `_split` methods ([`write_split`](RegisterFile::write_split),
+//! [`stage_split`](RegisterFile::stage_split)) take the source bytes in two
+//! pieces, `head` then `tail`. You get the bytes in two pieces when a message
+//! read out of a ring buffer wraps around the end.
+//! [`check_split`](RegisterFile::check_split) and
+//! [`store_split`](RegisterFile::store_split) are the two halves of
+//! `write_split`, for when you need to do something between the check and the
+//! store. `store_split` is `unsafe`. It stores with fewer instructions than
+//! `write`, and it has a rule you keep yourself (see
+//! [Design choices](#fast-paths-with-a-manual-rule)).
 //!
 //! # Staged writes
 //!
@@ -261,7 +382,7 @@
 //! let mut staged = StagedWrites::new();
 //!
 //! regs.stage(MAX_RATIO, &[50], &mut staged).unwrap();
-//! assert_eq!(regs.read(MAX_RATIO, 1).unwrap(), &[0]); // not stored yet
+//! assert_eq!(regs.get(field::config::limits::MAX_RATIO), 0); // not stored yet
 //!
 //! // A second message stages one good write, then a bad one. Back out of
 //! // the whole message.
@@ -272,7 +393,9 @@
 //! staged.revert_to(&snap);
 //!
 //! regs.commit_staged(&mut staged);
-//! assert_eq!(regs.read(MAX_RATIO, 2).unwrap(), &[50, 0]);
+//! let mut bytes = [0u8; 2];
+//! regs.read(MAX_RATIO, &mut bytes).unwrap();
+//! assert_eq!(bytes, [50, 0]);
 //! assert!(staged.is_empty());
 //! # }
 //! ```
@@ -281,6 +404,9 @@
 //! It does not see writes staged before it, and `commit_staged` does not check
 //! again. So two staged writes that each pass a cross-field rule alone can
 //! still break it together.
+//!
+//! A `StagedWrites` buffer carries the type of the table it was staged on.
+//! Only that table type can stage into it and commit it.
 //!
 //! The buffer has a fixed size (see [Build-time settings](#build-time-settings)).
 //! When it is full, `stage` returns [`Error::StagingFull`] and stages nothing.
@@ -292,14 +418,15 @@
 //! trait with `#[ct_block(hooks = Trait)]`. Add `hooks = Trait` to the section
 //! and the table that hold the block too.
 //!
-//! The derives do not call hooks on their own. After a write or a commit, call
-//! `dispatch_events(addr, len, &mut hooks)` on the table with the span you
-//! wrote. Every hooked field that overlaps the span gets its method called
-//! with the field's value. The `hooks` example in the repository has the full
-//! setup, and the [`Block`] derive docs have the attribute details.
+//! The crate does not call hooks on its own. After a write or a commit, call
+//! `dispatch_events(addr, len, &mut hooks)` on the cell, or on the plain
+//! table, with the span you wrote. Every hooked field that overlaps the span
+//! gets its method called with the field's value. The `hooks` example in the
+//! repository has the full setup, and the [`Block`] derive docs have the
+//! attribute details.
 //!
 //! ```
-//! # use control_table::{Block, RegionStorage, RegisterFile, Table};
+//! # use control_table::{Block, RegisterFile, Table};
 //! pub trait Hooks {
 //!     fn on_mode(&mut self, v: u8);
 //! }
@@ -343,7 +470,7 @@
 //! regs.write(a, &[3]).unwrap();
 //!
 //! let mut seen = Seen(None);
-//! regs.with(|t| t.dispatch_events(a, 1, &mut seen));
+//! regs.dispatch_events(a, 1, &mut seen);
 //! assert_eq!(seen.0, Some(3));
 //! # }
 //! ```
@@ -359,43 +486,128 @@
 //! A `const` is only placed in the binary where code uses it. If the firmware
 //! never reads `FIELDS`, the descriptors take no flash.
 //!
-//! # Concurrency and safety
+//! # Design choices
 //!
-//! The cell holds the table in an `UnsafeCell` and is `Sync`, so you can put
-//! it in a `static` and use it from `main` and from interrupt handlers. The
-//! crate takes no lock. It relies on you to keep these rules:
+//! I built this crate for small chips that run a fast control loop. So no
+//! call takes a lock, masks interrupts or waits, and a typed field access
+//! compiles to one load or one store. The rest of this section is the
+//! contract that comes out of that choice. Every safe method on the cell can
+//! be called from any context, interrupt handlers included.
 //!
-//! - **One writer at a time.** At most one context writes to a cell at any
-//!   time. A write is a call to `write`, `write_split`, `store_split`,
-//!   `commit_staged` or [`with_mut`](RegionStorage::with_mut), or a store
-//!   through [`region_ptr`](RegionStorageRaw::region_ptr). If more than one
-//!   context writes, put each write inside a critical section.
-//! - **No borrow across a write.** Do not hold the slice from `read`, or the
-//!   reference from `with`, `with_mut` or the cell's `table()`, while a write
-//!   can run in another context. Copy out what you need first.
-//! - **No nesting.** Do not call `with`, `with_mut` or a write method on a
-//!   cell from inside a `with_mut` closure on the same cell. That makes a
-//!   second reference to the table while the `&mut` is alive.
-//! - **Only checked bytes.** `store_split`, and
-//!   [`StagedWrites::push`] followed by `commit_staged`, store bytes without
-//!   the access check or the rules. Pass them only bytes that passed
-//!   `check_split` or `stage` on the same table. Otherwise a `bool` or enum
-//!   field can end up holding a byte that is not one of its values.
+//! ## What a reader sees
 //!
-//! All of these calls are safe Rust, and the crate does not catch a broken
-//! rule. Breaking one is still undefined behavior.
+//! The cell moves every field of 1, 2 or 4 bytes with one atomic load or one
+//! atomic store of the field's own width. That holds for `get` and `set`, and
+//! for the byte methods `read`, `write`, `write_split` and `commit_staged`.
+//! So a reader that interrupts a writer sees each such field either all old
+//! or all new. Two fields can come from different moments, for example when a
+//! write happens between the reader's two loads. An array moves one element
+//! at a time. A field wider than 4 bytes, like a `u64`, moves in 4-byte
+//! pieces, so a reader can see it half written.
 //!
-//! When the rules hold, this is what a reader sees. The byte write path
-//! (`write`, `store_split`, `commit_staged`) stores each naturally aligned
-//! unit of 1, 2 or 4 bytes with one volatile store. So a reader that
-//! interrupts a write sees each field of up to 4 bytes either all old or all
-//! new. Two fields can still disagree, for example when the write happens
-//! between the reader's two loads. A field wider than 4 bytes, like a `u64` or
-//! an array, can be seen half written. Writes through `with_mut` are plain
-//! Rust stores, and the compiler picks their width.
+//! The loads and stores are `Relaxed` atomics, and there are no fences. Each
+//! field still moves whole on a chip with more than one core. However, they
+//! put no order between two fields.
 //!
-//! The stores are volatile but not atomic, and there are no fences. On a chip
-//! with more than one core, add your own synchronization around the cell.
+//! ## What the types refuse
+//!
+//! Safe code cannot do any of these. Each one fails to compile or fails the
+//! build:
+//!
+//! - Hold a reference into a shared table. The cell hands out none, so no
+//!   `&` can point at memory that another context changes.
+//! - Make a second borrow of a plain table while a `&mut` to it is alive, for
+//!   example a write through `share` while you hold the bytes from
+//!   `as_bytes`. The borrow checker refuses it.
+//! - Keep the bytes from `read` across a write. `read` copies them into your
+//!   buffer.
+//! - Put a byte that is not one of its values into a `bool` or enum field, or
+//!   into an element of a `bool` or enum array. Every safe byte method runs
+//!   the field's rule first, and `set` takes a value of the field's type.
+//! - Commit writes staged on one table type to another table type.
+//! - Use a field token on a table that does not hold its section.
+//! - Call `get` or `set` with a field wider than 4 bytes.
+//! - Write a layout or an enum description by hand. [`RegisterMap`],
+//!   [`HasAllowed`], [`Scalar`] and [`SectionOf`] are `unsafe` traits, and
+//!   only the derives implement them.
+//! - Compare a field against another field (`le = &addr`, and the like) that
+//!   is not one field of the same width. The Table derive fails the build.
+//!
+//! ## Fast paths with a manual rule
+//!
+//! In a few places Rust's types cannot express a fast path that firmware
+//! needs. There I kept the fast path, marked it `unsafe` and wrote down the
+//! rule. The compiler cannot check these rules for you. This is the full
+//! list:
+//!
+//! - [`RegisterFile::store_split`] stores bytes without any check, with one
+//!   store per naturally aligned unit of 1, 2 or 4 bytes. That takes fewer
+//!   instructions than the store in `write`, which goes field by field.
+//!   Give it only bytes that passed
+//!   [`check_split`](RegisterFile::check_split) at the same address on the
+//!   same table type and have not changed since. Call it only where a typed
+//!   access of another width cannot overlap one of its stores. A 4-byte store
+//!   can cover two 2-byte fields, and a 1-byte store can cover part of a
+//!   wider field. On a single-core chip this holds, since each unit is one
+//!   store instruction and an interrupt cannot split an instruction. Rust's
+//!   memory model does not cover this case, so it is a rule about the
+//!   machine.
+//! - [`RegisterFile::stage_split_unchecked`] stages bytes without any
+//!   check, for firmware that ran `check_split` on a frame and decides
+//!   afterwards whether to store or to stage it. Give it only bytes that
+//!   passed `check_split` at the same address on the same table type and
+//!   have not changed since.
+//! - The cell's `as_ptr` and [`RegisterMap::base`] return a raw pointer to
+//!   the table. Make a reference into the table, shared or `&mut`, only while
+//!   no other context can touch it, for example before interrupts are on.
+//!   Never store a byte that is not one of the values of its `bool` or enum
+//!   field. Load or store a field that another context can access with one
+//!   access of that field's width, like
+//!   `AtomicU16::from_ptr(p).load(Ordering::Relaxed)`.
+//! - [`RegisterFile::span`] returns a raw pointer to a run of bytes. Read it
+//!   with DMA or with one load per field, and never turn it into a slice while
+//!   a store can happen.
+//! - [`RegisterMap`], [`HasAllowed`], [`Scalar`] and [`SectionOf`] are
+//!   `unsafe` traits. The hidden functions `Field::new`, `View::new`,
+//!   `View::new_split`, `View::read_fixed`, `rules::check_cmp` and
+//!   `rules::check_allowed` are `unsafe fn`. The checks and the typed access
+//!   trust what these say. They are for the derives' generated code only, so
+//!   do not implement or call them yourself.
+//!
+//! ## Rules about meaning
+//!
+//! The last rules are about what the values mean. Nothing checks them, and
+//! getting one wrong gives you a wrong value, never undefined behavior.
+//!
+//! - When two contexts store the same field, the last store wins.
+//! - `get` followed by `set` is two steps, and a store from another context
+//!   between them is lost. Many small chips have no compare-and-swap, so I
+//!   left out an `update` method. Keep each field's read-modify-write in one
+//!   context, or guard it yourself.
+//! - A host write that covers part of a 2 or 4 byte field is two steps too.
+//!   `write` loads the field, lays the new bytes over it and stores it whole.
+//! - A compare rule between two fields, like `target <= max`, is checked only
+//!   when its own field is written. It is not checked again when the other
+//!   field changes, and not at `commit_staged`. So the pair can end up
+//!   breaking the rule.
+//! - A typed `set` runs no host rule. The firmware can set a read-only field,
+//!   or a value past a compare bound.
+//! - A value that spans several fields, like a position and the time it was
+//!   taken, needs your own sequence count or ownership rule.
+//! - The crate calls no hook by itself. Call `dispatch_events` after a write
+//!   or a commit.
+//!
+//! ## Limits
+//!
+//! - Each host-writable `bool` or enum byte uses one of the table's 255 enum
+//!   rule slots, so an array of them uses one per element. Compare rules have
+//!   their own 255 slots. A table that needs more fails the build. For a
+//!   set of flags, use one integer field with `bits`, which takes one
+//!   compare rule.
+//! - The cell needs 32-bit atomic load and store on the target, with
+//!   `AtomicU16` and `AtomicU32` aligned like `u16` and `u32`. The Table
+//!   derive checks the alignment at build time. A target without 32-bit
+//!   atomics, like AVR or MSP430, cannot build the crate.
 //!
 //! # Features
 //!
@@ -403,8 +615,6 @@
 //! - `fn-align` (nightly) aligns the hot read and write functions to 4 bytes.
 //!   It is for chips where the time to fetch a function depends on where it
 //!   starts.
-//! - `sync-unsafe-cell` (nightly) implements [`RegionStorage`] and
-//!   [`RegionStorageRaw`] for `core::cell::SyncUnsafeCell<Regs>`.
 //!
 //! No feature is on by default.
 //!
@@ -434,19 +644,19 @@
 //! # Toolchain
 //!
 //! The crate builds on stable Rust, edition 2024. The minimum version is in
-//! `rust-version` in `Cargo.toml`. Only the `fn-align` and
-//! `sync-unsafe-cell` features need nightly.
+//! `rust-version` in `Cargo.toml`. Only the `fn-align` feature needs
+//! nightly. The target needs 32-bit atomic load and store (see
+//! [Limits](#limits)).
 
 #![no_std]
 #![cfg_attr(feature = "fn-align", feature(fn_align))]
-#![cfg_attr(feature = "sync-unsafe-cell", feature(sync_unsafe_cell))]
 
 pub mod descriptor;
+mod field;
 // Used by the derive's generated code and the crate's own tests; the user API
 // is re-exported at the root.
 #[doc(hidden)]
 pub mod map;
-mod region;
 // Rule descriptors and check bodies that the derive's generated code calls.
 #[doc(hidden)]
 pub mod rules;
@@ -478,7 +688,8 @@ pub enum Error {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum ValidationKind {
     /// A `bool` field got a byte other than 0 or 1, or an [`Enum`] field got
-    /// a byte that is not one of its variants.
+    /// a byte that is not one of its variants. An element of a `bool` or
+    /// enum array is checked the same way.
     Enum,
     /// A compare rule from `#[ct_field(...)]` failed, like `le`, `within` or
     /// `bits`.
@@ -493,25 +704,30 @@ pub const BOOL_ALLOWED: &[u8] = &[0, 1];
 /// The valid values of an enum field.
 ///
 /// The [`Enum`] derive implements this. The Block derive uses `ALLOWED` to
-/// refuse any other byte in a field of this type, and `VARIANTS` for the
-/// field's [`FieldDesc`].
+/// refuse any other byte in a field of this type, or in an element of an
+/// array of this type, and `VARIANTS` for the field's [`FieldDesc`].
 ///
-/// Do not implement it by hand. The write checks trust `ALLOWED`. A byte that
-/// is not a variant of the enum, stored in an enum field, is undefined
-/// behavior when firmware reads the field.
+/// # Safety
+///
+/// Only the [`Enum`] derive implements it. The write checks trust `ALLOWED`:
+/// it lists exactly the discriminants of `Self`, a `#[repr(u8)]` enum. A byte
+/// that is not a variant, stored in an enum field, is undefined behavior when
+/// firmware reads the field.
 #[diagnostic::on_unimplemented(
     message = "`{Self}` does not expose an `ALLOWED` discriminant slice",
     label = "missing `#[derive(control_table::Enum)]`",
     note = "add `#[derive(Enum)]` and `#[repr(u8)]` to `{Self}` to generate `ALLOWED`"
 )]
-pub trait HasAllowed {
+pub unsafe trait HasAllowed {
     /// The discriminant of every variant, in declaration order.
     const ALLOWED: &'static [u8];
     /// The name and discriminant of every variant, in declaration order.
     const VARIANTS: &'static [descriptor::EnumVariant];
 }
 
-pub use region::{Region, RegionStorage, RegionStorageRaw};
+#[doc(hidden)]
+pub use field::FieldType;
+pub use field::{Field, Scalar, SectionOf};
 pub use stage::{STAGE_DATA_CAP, STAGE_ENTRY_CAP, Snapshot, StagedWrites};
 
 pub use control_table_derive::{Block, Enum, Section, Table};

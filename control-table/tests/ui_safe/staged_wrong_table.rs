@@ -1,0 +1,14 @@
+// Hole: writes staged (and checked) against one table are committed to another.
+// Refused by: `StagedWrites<M>` carries its table type (E0308).
+#![allow(unused)]
+use control_table::{RegisterFile, StagedWrites};
+
+include!("support/table.rs");
+
+fn main() {
+    let mut staged = StagedWrites::new();
+    other::OTHER
+        .stage(other::addr::aux::flags::A, &[9], &mut staged)
+        .unwrap();
+    REGS.commit_staged(&mut staged);
+}

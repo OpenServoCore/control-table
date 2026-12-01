@@ -45,8 +45,17 @@ static BASIC_SECTIONS: &[SectionMeta] = &[SectionMeta {
 // Every byte writable except byte 3 (read-only, mid-range).
 const BASIC_WRITABLE: &[u32] = &[!(1u32 << 3)];
 
+// Bytes 0..4 one byte each, u16 at 4, 6 and 8, bytes 10 and 11, i32 at 12.
+const BASIC_UNITS: &[u32] = &[0xFFFF_1D5F];
+
+const _: () = crate::rules::assert_rule_units(BASIC_CMP_RULES, BASIC_UNITS);
+
+// Table storage aligned for every unit width.
+#[repr(align(4))]
+struct A4<const N: usize>([u8; N]);
+
 struct Basic {
-    store: UnsafeCell<[u8; BASIC_SIZE]>,
+    store: UnsafeCell<A4<BASIC_SIZE>>,
 }
 
 // SAFETY: tests are single-threaded.
@@ -55,29 +64,40 @@ unsafe impl Sync for Basic {}
 impl Basic {
     fn new(init: [u8; BASIC_SIZE]) -> Self {
         Self {
-            store: UnsafeCell::new(init),
+            store: UnsafeCell::new(A4(init)),
         }
     }
 }
 
-impl RegisterMap for Basic {
+// SAFETY: `base` is the 4-aligned `SIZE`-byte store of the `UnsafeCell`, the
+// rules describe its fields in whole units of `UNIT_START`, and no typed
+// access uses another width.
+unsafe impl RegisterMap for Basic {
     const SIZE: usize = BASIC_SIZE;
     const WRITABLE: &'static [u32] = BASIC_WRITABLE;
     const SECTIONS: &'static [SectionMeta] = BASIC_SECTIONS;
     const CMP_RULES: &'static [crate::rules::CmpRule] = BASIC_CMP_RULES;
     const ALLOWED_RULES: &'static [crate::rules::AllowedRule] = BASIC_ALLOWED_RULES;
+    const UNIT_START: &'static [u32] = BASIC_UNITS;
     fn base(&self) -> *mut u8 {
-        self.store.get() as *mut u8
+        self.store.get().cast()
     }
+}
+
+fn read_n<M: RegisterMap, const N: usize>(m: &M, addr: u16) -> Result<[u8; N], Error> {
+    let mut out = [0u8; N];
+    m.read(addr, &mut out).map(|()| out)
 }
 
 #[test]
 fn read_bounds() {
     let m = Basic::new([0; BASIC_SIZE]);
-    assert_eq!(m.read(14, 3), Err(Error::OutOfRange));
-    assert_eq!(m.read(16, 1), Err(Error::OutOfRange));
-    assert!(m.read(0, 16).is_ok());
-    assert_eq!(m.read(4, 0), Ok(&[][..]));
+    assert_eq!(read_n::<_, 3>(&m, 14), Err(Error::OutOfRange));
+    assert_eq!(read_n::<_, 1>(&m, 16), Err(Error::OutOfRange));
+    assert!(read_n::<_, 16>(&m, 0).is_ok());
+    assert_eq!(read_n::<_, 0>(&m, 4), Ok([]));
+    assert_eq!(read_n::<_, 0>(&m, 16), Ok([]));
+    assert_eq!(read_n::<_, 0>(&m, 17), Err(Error::OutOfRange));
 }
 
 #[test]
@@ -93,8 +113,8 @@ fn read_returns_live_bytes() {
     init[3] = 0xAB;
     init[9] = 0xCD;
     let m = Basic::new(init);
-    assert_eq!(m.read(3, 1), Ok(&[0xAB][..]));
-    assert_eq!(m.read(9, 1), Ok(&[0xCD][..]));
+    assert_eq!(read_n::<_, 1>(&m, 3), Ok([0xAB]));
+    assert_eq!(read_n::<_, 1>(&m, 9), Ok([0xCD]));
 }
 
 #[test]
@@ -218,32 +238,41 @@ fn straddle_high_pending_low_live() {
 
 #[test]
 fn read_fixed_picks_per_path() {
-    // Live 0..8 with the overlay covering 2..6: o1 at 2..4, o2 at 4..6. Spans
-    // chosen to hit each read_fixed path: fully live (both sides), fully
-    // inside o1, inside o2, and every straddle shape.
-    let live: [u8; 8] = [10, 11, 12, 13, 14, 15, 16, 17];
-    let o1 = [0xA0, 0xA1];
-    let o2 = [0xB0, 0xB1];
-    let v = View::new_split(live.as_ptr(), live.len(), 2, &o1, &o2);
-    assert_eq!(v.read_fixed(0, 2), Ok([10, 11, 0, 0]));
-    assert_eq!(v.read_fixed(6, 2), Ok([16, 17, 0, 0]));
-    assert_eq!(v.read_fixed(2, 2), Ok([0xA0, 0xA1, 0, 0]));
-    assert_eq!(v.read_fixed(4, 2), Ok([0xB0, 0xB1, 0, 0]));
-    assert_eq!(v.read_fixed(1, 4), Ok([11, 0xA0, 0xA1, 0xB0]));
-    assert_eq!(v.read_fixed(3, 2), Ok([0xA1, 0xB0, 0, 0]));
-    assert_eq!(v.read_fixed(5, 3), Ok([0xB1, 16, 17, 0]));
-    assert_eq!(v.read_fixed(0, 1), Ok([10, 0, 0, 0]));
-    assert_eq!(v.read_fixed(0, 0), Ok([0, 0, 0, 0]));
-    assert_eq!(v.read_fixed(6, 4), Err(Error::OutOfRange));
-    // Empty overlay degenerates to all-live.
-    let v = View::new_split(live.as_ptr(), live.len(), 3, &[], &[]);
-    assert_eq!(v.read_fixed(2, 4), Ok([12, 13, 14, 15]));
+    // Live 0..12 with the overlay covering 3..9: o1 at 3..6, o2 at 6..9. Each
+    // span is one aligned unit, chosen to hit each read_fixed path: fully
+    // live (both sides), fully inside o1, inside o2, and every straddle shape.
+    let mut live = A4([10u8, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]);
+    let o1 = [0xA0, 0xA1, 0xA2];
+    let o2 = [0xB0, 0xB1, 0xB2];
+    // SAFETY: `live` outlives the view and nothing else touches it; every
+    // span below is aligned for its width.
+    unsafe {
+        let v = View::new_split(live.0.as_mut_ptr(), 12, 3, &o1, &o2);
+        assert_eq!(v.read_fixed(0, 2), Ok([10, 11, 0, 0]));
+        assert_eq!(v.read_fixed(10, 2), Ok([20, 21, 0, 0]));
+        assert_eq!(v.read_fixed(2, 1), Ok([12, 0, 0, 0]));
+        assert_eq!(v.read_fixed(9, 1), Ok([19, 0, 0, 0]));
+        assert_eq!(v.read_fixed(4, 2), Ok([0xA1, 0xA2, 0, 0]));
+        assert_eq!(v.read_fixed(3, 1), Ok([0xA0, 0, 0, 0]));
+        assert_eq!(v.read_fixed(6, 2), Ok([0xB0, 0xB1, 0, 0]));
+        // Live low byte, overlay high byte, and the reverse.
+        assert_eq!(v.read_fixed(2, 2), Ok([12, 0xA0, 0, 0]));
+        assert_eq!(v.read_fixed(8, 2), Ok([0xB2, 19, 0, 0]));
+        // Across the seam, and an overlay edge inside a 4-byte unit.
+        assert_eq!(v.read_fixed(4, 4), Ok([0xA1, 0xA2, 0xB0, 0xB1]));
+        assert_eq!(v.read_fixed(0, 4), Ok([10, 11, 12, 0xA0]));
+        assert_eq!(v.read_fixed(8, 4), Ok([0xB2, 19, 20, 21]));
+        assert_eq!(v.read_fixed(10, 4), Err(Error::OutOfRange));
+        // Empty overlay degenerates to all-live.
+        let v = View::new_split(live.0.as_mut_ptr(), 12, 3, &[], &[]);
+        assert_eq!(v.read_fixed(4, 4), Ok([14, 15, 16, 17]));
+    }
 }
 
 #[test]
 fn stage_validates_then_pushes() {
     let m = Basic::new([0; BASIC_SIZE]);
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<Basic>::new();
     // Bad enum: rejected, nothing staged.
     assert_eq!(
         m.stage(0, &[2], &mut staged),
@@ -254,21 +283,21 @@ fn stage_validates_then_pushes() {
     assert!(m.stage(0, &[1], &mut staged).is_ok());
     assert!(!staged.is_empty());
     // Not committed to live storage yet.
-    assert_eq!(m.read(0, 1), Ok(&[0][..]));
+    assert_eq!(read_n::<_, 1>(&m, 0), Ok([0]));
 }
 
 #[test]
 fn commit_staged_order_later_wins_no_revalidation() {
     let m = Basic::new([0; BASIC_SIZE]);
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<Basic>::new();
     // Push directly (bypassing validate) an out-of-enum value: commit must not
     // re-validate it, and the later push at the same addr wins.
     staged.push(0, &[9]).unwrap();
     staged.push(0, &[1]).unwrap();
     staged.push(4, &[0xFF, 0xFF]).unwrap(); // would fail the i16 rule if checked
     m.commit_staged(&mut staged);
-    assert_eq!(m.read(0, 1), Ok(&[1][..]));
-    assert_eq!(m.read(4, 2), Ok(&[0xFF, 0xFF][..]));
+    assert_eq!(read_n::<_, 1>(&m, 0), Ok([1]));
+    assert_eq!(read_n::<_, 2>(&m, 4), Ok([0xFF, 0xFF]));
     assert!(staged.is_empty());
 }
 
@@ -302,7 +331,8 @@ impl MaskFix {
     }
 }
 
-impl RegisterMap for MaskFix {
+// SAFETY: as `Basic`; no rules.
+unsafe impl RegisterMap for MaskFix {
     const SIZE: usize = MASK_SIZE;
     const WRITABLE: &'static [u32] = MASK_WRITABLE;
     const SECTIONS: &'static [SectionMeta] = MASK_SECTIONS;
@@ -348,7 +378,7 @@ fn write_split_mid_field_accepts_valid_value() {
     // 50_000 across bytes 12..16, split after byte 13 (mid-field).
     let v = 50_000i32.to_le_bytes();
     assert!(m.write_split(12, &v[..2], &v[2..]).is_ok());
-    assert_eq!(m.read(12, 4), Ok(&v[..]));
+    assert_eq!(read_n::<_, 4>(&m, 12), Ok(v));
 }
 
 #[test]
@@ -360,7 +390,7 @@ fn write_split_mid_field_rejects_and_leaves_table_untouched() {
         m.write_split(12, &v[..2], &v[2..]),
         Err(Error::ValidationError(ValidationKind::Compare))
     );
-    assert_eq!(m.read(12, 4), Ok(&[0, 0, 0, 0][..]));
+    assert_eq!(read_n::<_, 4>(&m, 12), Ok([0, 0, 0, 0]));
 }
 
 #[test]
@@ -369,14 +399,14 @@ fn write_split_matches_contiguous_at_every_split_point() {
     for k in 0..=v.len() {
         let m = Basic::new([0; BASIC_SIZE]);
         assert!(m.write_split(12, &v[..k], &v[k..]).is_ok());
-        assert_eq!(m.read(12, 4), Ok(&v[..]));
+        assert_eq!(read_n::<_, 4>(&m, 12), Ok(v));
     }
 }
 
 #[test]
 fn stage_split_validates_then_pushes_contiguously() {
     let m = Basic::new([0; BASIC_SIZE]);
-    let mut staged = StagedWrites::new();
+    let mut staged = StagedWrites::<Basic>::new();
     let v = 50_000i32.to_le_bytes();
     // Bad value rejected, nothing staged.
     let bad = 200_000i32.to_le_bytes();
@@ -395,7 +425,7 @@ fn stage_split_validates_then_pushes_contiguously() {
     }
     assert_eq!(count, 1);
     m.commit_staged(&mut staged);
-    assert_eq!(m.read(12, 4), Ok(&v[..]));
+    assert_eq!(read_n::<_, 4>(&m, 12), Ok(v));
 }
 
 /// Every naturally aligned 2- and 4-byte field inside a commit lands in
@@ -454,6 +484,136 @@ fn copy_stores_each_aligned_field_whole() {
     }
 }
 
+// --- Field-unit fixture: 16 bytes as [u8 u8 u16] [u32] [u16 u8 u8] [u16 u16],
+// no rules. The bits past byte 15 are set, as the derive sets them. ---
+
+const UNITS_SIZE: usize = 16;
+const UNITS_START: &[u32] = &[0xFFFF_5D17];
+const UNITS: &[(usize, usize)] = &[
+    (0, 1),
+    (1, 1),
+    (2, 2),
+    (4, 4),
+    (8, 2),
+    (10, 1),
+    (11, 1),
+    (12, 2),
+    (14, 2),
+];
+
+struct UnitFix {
+    store: UnsafeCell<[u32; UNITS_SIZE / 4]>,
+}
+
+// SAFETY: every access is atomic.
+unsafe impl Sync for UnitFix {}
+
+impl UnitFix {
+    fn new(init: [u8; UNITS_SIZE]) -> Self {
+        let mut words = [0u32; UNITS_SIZE / 4];
+        for (w, c) in words.iter_mut().zip(init.chunks(4)) {
+            *w = u32::from_ne_bytes([c[0], c[1], c[2], c[3]]);
+        }
+        Self {
+            store: UnsafeCell::new(words),
+        }
+    }
+}
+
+// SAFETY: `base` is the 4-aligned `SIZE`-byte store, `UNIT_START` lists its
+// units.
+unsafe impl RegisterMap for UnitFix {
+    const SIZE: usize = UNITS_SIZE;
+    const WRITABLE: &'static [u32] = &[!0];
+    const SECTIONS: &'static [SectionMeta] = &[];
+    const UNIT_START: &'static [u32] = UNITS_START;
+    fn base(&self) -> *mut u8 {
+        self.store.get().cast()
+    }
+}
+
+/// The walk names each unit of the map the span touches once, in order, at
+/// its own start and width, with the covered bytes tiling the span.
+#[test]
+fn unit_walk_follows_the_unit_map() {
+    for lo in 0..UNITS_SIZE {
+        for len in 0..=UNITS_SIZE - lo {
+            let mut seen = heapless::Vec::<(usize, usize, usize, usize), 16>::new();
+            plan_run(UNITS_START, lo, len, |u, w, skip, n| {
+                seen.push((u, w, skip, n)).unwrap();
+            });
+            let want = UNITS
+                .iter()
+                .filter(|&&(u, w)| len > 0 && u < lo + len && lo < u + w);
+            assert!(
+                seen.iter().map(|&(u, w, _, _)| (u, w)).eq(want.copied()),
+                "units of [{lo}, {})",
+                lo + len
+            );
+            let mut at = lo;
+            for &(u, _, skip, n) in &seen {
+                assert_eq!(u + skip, at, "span [{lo}, {})", lo + len);
+                at += n;
+            }
+            assert_eq!(at, lo + len);
+        }
+    }
+}
+
+/// A unit map with no words is one unit per byte.
+#[test]
+fn unit_walk_without_a_map_moves_bytes() {
+    let mut seen = heapless::Vec::<(usize, usize), 8>::new();
+    plan_run(&[], 3, 5, |u, w, _, _| seen.push((u, w)).unwrap());
+    assert_eq!(seen, [(3, 1), (4, 1), (5, 1), (6, 1), (7, 1)]);
+}
+
+/// The field-unit store and copy-out read move the same bytes as a plain
+/// copy, wherever the span starts, ends or splits at the seam, and keep the
+/// other bytes of a field the span covers in part.
+#[test]
+fn field_unit_store_and_read_match_a_byte_copy() {
+    let init: [u8; UNITS_SIZE] = core::array::from_fn(|i| 0xE0 | i as u8);
+    let src: [u8; UNITS_SIZE] = core::array::from_fn(|i| 0x10 + i as u8);
+    for lo in 0..UNITS_SIZE {
+        for len in 0..=UNITS_SIZE - lo {
+            for split in 0..=len {
+                let m = UnitFix::new(init);
+                let (head, tail) = src[..len].split_at(split);
+                m.write_split(lo as u16, head, tail).unwrap();
+                let mut want = init;
+                want[lo..lo + len].copy_from_slice(&src[..len]);
+                let got: [u8; UNITS_SIZE] = read_n(&m, 0).unwrap();
+                assert_eq!(got, want, "lo {lo} len {len} split {split}");
+                let mut part = [0u8; UNITS_SIZE];
+                m.read(lo as u16, &mut part[..len]).unwrap();
+                assert_eq!(part[..len], want[lo..lo + len], "read lo {lo} len {len}");
+            }
+        }
+    }
+}
+
+#[test]
+fn commit_stores_by_field_units() {
+    let m = UnitFix::new([0; UNITS_SIZE]);
+    let mut staged = StagedWrites::<UnitFix>::new();
+    m.stage(5, &[0xAA, 0xBB], &mut staged).unwrap();
+    m.stage(1, &[1, 2, 3], &mut staged).unwrap();
+    m.commit_staged(&mut staged);
+    assert!(staged.is_empty());
+    assert_eq!(read_n::<_, 8>(&m, 0), Ok([0, 1, 2, 3, 0, 0xAA, 0xBB, 0]));
+}
+
+#[test]
+fn span_is_bounds_checked() {
+    let m = UnitFix::new([0; UNITS_SIZE]);
+    let s = m.span(4, 4).unwrap();
+    assert_eq!(s.len(), 4);
+    assert_eq!(s.cast::<u8>(), m.base().wrapping_add(4).cast_const());
+    assert!(m.span(16, 0).is_ok());
+    assert_eq!(m.span(13, 4), Err(Error::OutOfRange));
+}
+
 // Rule-start tables: rules straddling chunk edges, duplicates, empty chunks;
 // the walk must match a full overlap scan for every write.
 
@@ -501,7 +661,8 @@ const CHUNKED_ALLOWED_FROM: [u8; 3] = allowed_from(CHUNKED_ALLOWED);
 
 struct Chunked;
 
-impl RegisterMap for Chunked {
+// SAFETY: only the rule walk runs on it; nothing dereferences `base`.
+unsafe impl RegisterMap for Chunked {
     const SIZE: usize = CHUNKED_SIZE;
     const WRITABLE: &'static [u32] = &[!0; 3];
     const SECTIONS: &'static [SectionMeta] = &[];

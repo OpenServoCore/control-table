@@ -35,11 +35,12 @@ pub struct Regs {
 }
 
 use addr::control::goal::{ENABLED, POSITION, SPEED};
+use field::control::goal as f;
 
 /// Stages every write of one message, or none of them.
 fn stage_message(
     regs: &RegsCell,
-    staged: &mut StagedWrites,
+    staged: &mut StagedWrites<RegsCell>,
     writes: &[(u16, &[u8])],
 ) -> Result<(), Error> {
     let snap = staged.snapshot();
@@ -63,7 +64,7 @@ fn main() {
         &[(POSITION, &500i16.to_le_bytes()), (SPEED, &[100])],
     );
     println!("message 1: {ok:?}");
-    assert_eq!(regs.read(SPEED, 1).unwrap(), &[0]);
+    assert_eq!(regs.get(f::SPEED), 0);
 
     // A bad message: the speed is over its limit, so the position write that
     // came before it is backed out too.
@@ -83,11 +84,11 @@ fn main() {
     }
 
     regs.commit_staged(&mut staged);
-    let position = i16::from_le_bytes(regs.read(POSITION, 2).unwrap().try_into().unwrap());
+    let position = regs.get(f::POSITION);
     println!(
         "after commit: position {position}, speed {}, enabled {}",
-        regs.read(SPEED, 1).unwrap()[0],
-        regs.read(ENABLED, 1).unwrap()[0],
+        regs.get(f::SPEED),
+        regs.get(f::ENABLED),
     );
     assert_eq!(position, 500);
 }

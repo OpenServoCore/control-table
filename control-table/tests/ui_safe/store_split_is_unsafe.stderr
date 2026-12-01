@@ -1,0 +1,7 @@
+error[E0133]: call to unsafe function `store_split` is unsafe and requires unsafe block
+ --> tests/ui_safe/store_split_is_unsafe.rs:9:5
+  |
+9 |     REGS.store_split(addr::config::limits::MODE, &[9], &[]);
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+  |
+  = note: consult the function's documentation for information on how to avoid undefined behavior

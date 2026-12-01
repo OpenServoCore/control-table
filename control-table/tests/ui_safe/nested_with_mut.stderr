@@ -1,0 +1,29 @@
+error[E0432]: unresolved import `control_table::RegionStorage`
+ --> tests/ui_safe/nested_with_mut.rs:4:5
+  |
+4 | use control_table::RegionStorage;
+  |     ^^^^^^^^^^^^^^^-------------
+  |                    |
+  |                    no `RegionStorage` in the root
+
+error[E0599]: no method named `with_mut` found for struct `RegsCell` in the current scope
+ --> tests/ui_safe/nested_with_mut.rs:9:10
+  |
+9 |     REGS.with_mut(|t| {
+  |          ^^^^^^^^ method not found in `RegsCell`
+  |
+ ::: tests/ui_safe/support/table.rs
+  |
+  | #[derive(control_table::Table)]
+  |          -------------------- method `with_mut` not found for this struct
+
+error[E0599]: no method named `with` found for struct `RegsCell` in the current scope
+  --> tests/ui_safe/nested_with_mut.rs:10:25
+   |
+10 |         let seen = REGS.with(|u| u.config.limits.max_ratio);
+   |                         ^^^^ method not found in `RegsCell`
+   |
+  ::: tests/ui_safe/support/table.rs
+   |
+   | #[derive(control_table::Table)]
+   |          -------------------- method `with` not found for this struct
