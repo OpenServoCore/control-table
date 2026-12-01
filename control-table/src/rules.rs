@@ -120,6 +120,15 @@ pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, k
     }
 }
 
+// Whether `b` is one of `allowed`, with a plain loop. `<[u8]>::contains` goes
+// through the standard library's `memchr`, which is over 200 bytes of code
+// for a list of a few bytes.
+#[inline(always)]
+#[allow(clippy::manual_contains)]
+pub(crate) fn is_allowed(allowed: &[u8], b: u8) -> bool {
+    allowed.iter().any(|&a| a == b)
+}
+
 /// Enum/bool rule: the candidate byte must be one of `allowed`.
 ///
 /// # Safety
@@ -130,7 +139,7 @@ pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, k
 pub unsafe fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<(), Error> {
     // SAFETY: forwarded.
     let b = unsafe { view.read_fixed(addr, 1)? };
-    if allowed.contains(&b[0]) {
+    if is_allowed(allowed, b[0]) {
         Ok(())
     } else {
         Err(Error::Validation(ValidationKind::Enum))
