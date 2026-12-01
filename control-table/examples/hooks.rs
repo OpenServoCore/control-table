@@ -36,7 +36,7 @@ mod control {
 
     #[repr(C)]
     #[derive(Section)]
-    #[ct_section(base = 0, size = 4, hooks = super::Hooks)]
+    #[ct_section(base = 0, size = 4)]
     pub struct Control {
         pub drive: Drive,
     }
@@ -44,7 +44,7 @@ mod control {
 
 #[repr(C)]
 #[derive(Table)]
-#[ct_table(size = 4, hooks = Hooks)]
+#[ct_table(size = 4)]
 pub struct Regs {
     pub control: control::Control,
 }
@@ -69,7 +69,7 @@ fn host_write(addr: u16, bytes: &[u8]) {
     match REGS.write(addr, bytes) {
         Ok(()) => {
             let mut fw = Firmware;
-            REGS.dispatch_events(addr, bytes.len() as u16, &mut fw);
+            REGS.run_hooks(addr, bytes.len() as u16, &mut fw);
         }
         Err(e) => println!("  refused: {e:?}"),
     }

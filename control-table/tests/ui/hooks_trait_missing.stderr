@@ -1,0 +1,33 @@
+error[E0277]: the trait bound `NoHooks: DriveHooks` is not satisfied
+  --> tests/ui/hooks_trait_missing.rs:39:26
+   |
+39 |     regs.run_hooks(0, 2, &mut NoHooks);
+   |          ---------       ^^^^^^^^^^^^ unsatisfied trait bound
+   |          |
+   |          required by a bound introduced by this call
+   |
+help: the trait `DriveHooks` is not implemented for `NoHooks`
+  --> tests/ui/hooks_trait_missing.rs:35:1
+   |
+35 | struct NoHooks;
+   | ^^^^^^^^^^^^^^
+help: this trait has no implementations, consider adding one
+  --> tests/ui/hooks_trait_missing.rs:4:1
+   |
+ 4 | pub trait DriveHooks {
+   | ^^^^^^^^^^^^^^^^^^^^
+note: required for `Drive` to implement `control_table::__private::RunHooks<NoHooks>`
+  --> tests/ui/hooks_trait_missing.rs:11:12
+   |
+10 | #[ct_block(hooks = DriveHooks)]
+   |                    ---------- unsatisfied trait bound
+11 | pub struct Drive {
+   |            ^^^^^
+   = note: 1 redundant requirement hidden
+   = note: required for `Control` to implement `control_table::__private::RunHooks<NoHooks>`
+note: required by a bound in `RegsCell::run_hooks`
+  --> tests/ui/hooks_trait_missing.rs:29:10
+   |
+29 | #[derive(Table)]
+   |          ^^^^^ required by this bound in `RegsCell::run_hooks`
+   = note: this error originates in the derive macro `Table` (in Nightly builds, run with -Z macro-backtrace for more info)

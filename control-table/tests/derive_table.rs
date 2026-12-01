@@ -68,11 +68,7 @@ mod control {
 
     #[repr(C)]
     #[derive(Section)]
-    #[ct_section(
-        base = 0x000C,
-        size = 4,
-        hooks = super::GoalHooks,
-    )]
+    #[ct_section(base = 0x000C, size = 4)]
     pub struct Control {
         pub goal: Goal,
         #[ct_section(skip)]
@@ -85,7 +81,7 @@ use control::Control;
 
 #[repr(C)]
 #[derive(Table)]
-#[ct_table(size = 24, hooks = GoalHooks)]
+#[ct_table(size = 24)]
 struct Table {
     pub config: Config,
     pub control: Control,
@@ -203,12 +199,12 @@ fn hook_dispatches_through_table_for_hooked_field() {
     tbl.control.goal.commit = 0xAB;
 
     let mut rec = Rec { hit: None };
-    tbl.dispatch_events(addr::control::goal::COMMIT, 1, &mut rec);
+    tbl.run_hooks(addr::control::goal::COMMIT, 1, &mut rec);
     assert_eq!(rec.hit, Some(0xAB));
 
     // A window entirely inside config must not fire the control hook.
     let mut miss = Rec { hit: None };
-    tbl.dispatch_events(addr::config::ident::ID, 1, &mut miss);
+    tbl.run_hooks(addr::config::ident::ID, 1, &mut miss);
     assert_eq!(miss.hit, None);
 }
 

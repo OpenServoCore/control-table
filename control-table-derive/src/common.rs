@@ -3,7 +3,7 @@
 
 use proc_macro2::{Group, Span, TokenStream as TokenStream2};
 use quote::quote;
-use syn::{Attribute, Meta, Path};
+use syn::{Attribute, Meta};
 
 /// Enforce `#[repr(C)]` and reject `packed`/alternate reprs. `derive` names the
 /// deriving macro for the error text (`"Block"`/`"Section"`/`"Table"`).
@@ -66,15 +66,6 @@ pub(crate) fn parse_field_skip(attrs: &[Attribute], attr_ident: &str) -> syn::Re
         })?;
     }
     Ok(skip)
-}
-
-/// Optional `where H: <trait>` clause from a single hooks-bound path (the
-/// `dispatch_events` generic bound on Table and Section).
-pub(crate) fn hooks_where_clause(bound: &Option<Path>) -> TokenStream2 {
-    match bound {
-        Some(path) => quote!(where H: #path),
-        None => quote!(),
-    }
 }
 
 /// One block of the const-array concat: walk `src`, run `assign` per element,

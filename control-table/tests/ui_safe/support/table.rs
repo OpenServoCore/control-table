@@ -36,7 +36,7 @@ pub mod config {
 
     #[repr(C)]
     #[derive(control_table::Section)]
-    #[ct_section(base = 0, size = 24, hooks = super::Hooks)]
+    #[ct_section(base = 0, size = 24)]
     pub struct Config {
         pub limits: Limits,
     }
@@ -44,7 +44,7 @@ pub mod config {
 
 #[repr(C)]
 #[derive(control_table::Table)]
-#[ct_table(size = 24, hooks = Hooks)]
+#[ct_table(size = 24)]
 pub struct Regs {
     pub config: config::Config,
 }

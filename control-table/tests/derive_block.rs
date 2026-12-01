@@ -2,7 +2,7 @@
 //! rules, the field descriptors and `new()`. The lists are read through the
 //! hidden `BlockLayout` trait, the same way the Section derive reads them.
 
-use control_table::__private::BlockLayout;
+use control_table::__private::{BlockLayout, RunHooks};
 use control_table::descriptor::{EnumVariant, FieldKind};
 use control_table::{Block, Enum, Error, RegisterFile, Table, ValidationKind};
 use core::mem::{offset_of, size_of};
@@ -346,17 +346,17 @@ fn hook_fires_only_when_write_window_overlaps_field() {
     let h = Hooked { a: 7, b: 0 };
 
     let mut hit = HookRec { last: None };
-    h.dispatch_events(0, 1, 0, &mut hit);
+    RunHooks::run_hooks(&h, 0, 1, 0, &mut hit);
     assert_eq!(hit.last, Some(7));
 
     // window on field `b` (offset 1) must not fire `a`'s hook.
     let mut miss = HookRec { last: None };
-    h.dispatch_events(1, 1, 0, &mut miss);
+    RunHooks::run_hooks(&h, 1, 1, 0, &mut miss);
     assert_eq!(miss.last, None);
 
     // block rebased by base: field `a` now lives at abs 10.
     let mut rebased = HookRec { last: None };
-    h.dispatch_events(10, 1, 10, &mut rebased);
+    RunHooks::run_hooks(&h, 10, 1, 10, &mut rebased);
     assert_eq!(rebased.last, Some(7));
 }
 

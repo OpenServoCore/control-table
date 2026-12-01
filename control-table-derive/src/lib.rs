@@ -171,7 +171,8 @@ mod table;
 /// A hook method takes `&mut self` and the field's value, as in
 /// `fn on_mode(&mut self, v: Mode)`. The value is passed by copy, so the
 /// field type must be `Copy`. The section and the table that hold a hooked
-/// block also need `hooks = Trait` (see `Section`).
+/// block need no attribute for it. The table's `run_hooks` takes any value
+/// that implements the hook traits of all its blocks.
 ///
 /// # What it generates
 ///
@@ -179,22 +180,16 @@ mod table;
 ///   0.0 and arrays element by element. An `Enum` type starts at its
 ///   `#[default]` variant, or its first one, and a `Flags` type starts
 ///   empty.
-/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, block_base: u16, hooks: &mut H)`.
-///   It calls the hook of every hooked field that overlaps
-///   `[abs_addr, abs_addr + len)`, with the block starting at `block_base`.
-///   The section's `dispatch_events` calls it, so a caller normally uses the
-///   one on the cell or the table instead.
 /// - The field address constants, which appear in the section's `addr`
 ///   module, and the field tokens, which appear in its `field` module. Each
 ///   is the field name in upper case, like `MAX_RATIO`. A token has the type
 ///   `Field<Section, F>`, where `F` is the field's type. A field with
 ///   `as = Type` gets a `Field<Section, Type, F>`. A skipped field gets
 ///   neither.
-/// - Hidden items that the other derives use. These are an impl of a hidden
-///   layout trait, one hidden trait impl per field for its type, an
-///   `unsafe fn ct_dispatch_shared` for the cell's `dispatch_events`, and a
-///   macro with the struct's name that the `Section` derive reads. The macro
-///   is not exported from the crate.
+/// - Hidden items that the other derives use. These are impls of hidden
+///   traits for the layout, the hooks and each field's type, and a macro
+///   with the struct's name that the `Section` derive reads. The macro is not
+///   exported from the crate.
 ///
 /// # Compile errors
 ///
@@ -372,7 +367,6 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// |-----|---------|
 /// | `base = ADDR` | Required. The address of the section's first byte. The `Table` derive checks that it equals the section's offset in the table. |
 /// | `size = BYTES` | Required. The size of the section in bytes. It must equal the struct size. |
-/// | `hooks = Trait` | Required when a block in the section has hooks. It bounds the hooks type of `dispatch_events`. It takes one trait, so blocks with different hook traits need one trait that has them all as supertraits. |
 ///
 /// # Field attribute `#[ct_section(skip)]`
 ///
@@ -383,17 +377,14 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 ///
 /// - `const BASE: u16` and `const SIZE: u16`, from the attribute.
 /// - `const fn new()`, which calls `new()` on each block.
-/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`,
-///   which forwards to each block. The table's `dispatch_events` calls it.
 /// - `pub mod addr` next to the struct, with one module per block field.
 ///   Each holds a `u16` constant per field of the block, like
 ///   `config::addr::ident::ID`. The values are table addresses.
 /// - `pub mod field` next to the struct, laid out the same way, with one
 ///   `control_table::Field` token per field, like `config::field::ident::ID`.
 ///   A token works on the cell of every table that holds this section.
-/// - Hidden items that the `Table` derive reads, an impl of a hidden layout
-///   trait and an `unsafe fn ct_dispatch_shared` for the cell's
-///   `dispatch_events`.
+/// - Hidden items that the `Table` derive reads, impls of hidden traits for
+///   the layout and the hooks.
 ///
 /// # Compile errors
 ///
@@ -505,7 +496,6 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 /// | Key | Meaning |
 /// |-----|---------|
 /// | `size = BYTES` | Required. The size of the register map in bytes. It must equal the struct size. |
-/// | `hooks = Trait` | Required when a block in the table has hooks. It bounds the hooks type of `dispatch_events`, like the `Section` key. |
 ///
 /// # Field attribute `#[ct_table(skip)]`
 ///
@@ -519,9 +509,10 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 /// - `fn as_bytes(&self) -> &[u8; SIZE]`, the register map as bytes.
 /// - `fn share(&mut self) -> &RegsCell`, the table as a cell for as long as
 ///   the exclusive borrow lasts, for the `RegisterFile` byte methods.
-/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`.
-///   It calls the hook of every hooked field that overlaps
-///   `[abs_addr, abs_addr + len)`, with the field's current value.
+/// - `fn run_hooks<H>(&self, addr: u16, len: u16, hooks: &mut H)`. It calls
+///   the hook of every hooked field that overlaps `[addr, addr + len)`, with
+///   the field's current value. `H` implements the hook traits of every
+///   block in the table.
 /// - `const FIELDS: [FieldDesc; N]`, the descriptor of every field that is
 ///   not skipped, with table addresses, in address order.
 ///
@@ -539,7 +530,7 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 ///   whole field. `set` runs none of the host's checks.
 /// - `fn as_ptr(&self) -> *mut Regs`, for DMA or raw access. Access through
 ///   it is `unsafe`, and the crate docs give its rules.
-/// - `fn dispatch_events<H>(&self, abs_addr: u16, len: u16, hooks: &mut H)`,
+/// - `fn run_hooks<H>(&self, addr: u16, len: u16, hooks: &mut H)`,
 ///   like the one on `Regs`, which loads each hooked field with loads of the
 ///   field's own width.
 /// - An impl of `RegisterMap`, so it has the `RegisterFile` byte methods.
