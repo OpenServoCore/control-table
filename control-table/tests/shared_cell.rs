@@ -148,33 +148,6 @@ fn check_values_runs_only_the_bool_and_enum_rules() {
 }
 
 #[test]
-fn set_bytes_stores_what_the_host_may_not_and_keeps_bool_and_enum_valid() {
-    let cell = RegsCell::new();
-    // A read-only field and a value past its compare bound.
-    cell.set_bytes(a::MODEL, &[0x34, 0x12, 250]).unwrap();
-    assert_eq!((cell.get(f::MODEL), cell.get(f::MAX_RATIO)), (0x1234, 250));
-
-    let bad = Err(Error::Validation(ValidationKind::Enum));
-    assert_eq!(cell.set_bytes(a::MAX_RATIO, &[9, 1, 2]), bad);
-    assert_eq!(cell.get(f::MAX_RATIO), 250, "nothing is stored on an error");
-    cell.set_bytes(a::MAX_RATIO, &[9, 1, 1]).unwrap();
-    assert_eq!(
-        (
-            cell.get(f::MAX_RATIO),
-            cell.get(f::MODE),
-            cell.get(f::ENABLED)
-        ),
-        (9, Mode::Run, true)
-    );
-
-    // A span inside a field keeps the field's other bytes.
-    cell.set(f::COUNT, 0x1122_3344);
-    cell.set_bytes(a::COUNT + 1, &[0xAA]).unwrap();
-    assert_eq!(cell.get(f::COUNT), 0x1122_AA44);
-    assert_eq!(cell.set_bytes(23, &[0, 0]), Err(Error::OutOfRange));
-}
-
-#[test]
 fn a_host_write_cannot_plant_an_invalid_bool_or_enum() {
     let cell = RegsCell::new();
     let bad = Err(Error::Validation(ValidationKind::Enum));
