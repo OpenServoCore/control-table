@@ -14,10 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust (stable + clippy + rustfmt)
+      # rust-src: three compile-error fixtures quote lines of core's source.
+      - name: Install Rust (stable + clippy + rustfmt + rust-src)
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
+          components: clippy, rustfmt, rust-src
       - uses: Swatinem/rust-cache@v2
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
@@ -33,14 +34,16 @@ jobs:
         run: cargo build --workspace
       # The derive crate's doc tests turn the `bitflags` feature on for the
       # whole workspace, so the run without it covers `control-table` alone.
-      - name: cargo test without bitflags (the ui fixtures run on nightly)
-        run: cargo test -p control-table -- --skip derive_compile_fail --skip safe_api_compile_fail
-      - name: cargo test --features bitflags
-        run: cargo test --workspace --features control-table/bitflags -- --skip derive_compile_fail --skip safe_api_compile_fail --skip flags_compile_fail
+      - name: cargo test without bitflags
+        run: cargo test -p control-table -- --skip compile_fail
+      # The compile-error fixtures quote the compiler's wording. They are
+      # checked here, on stable with `bitflags` on, and nowhere else.
+      - name: cargo test --features bitflags (compile-error fixtures included)
+        run: cargo test --workspace --features control-table/bitflags
       - name: cargo test --features host
-        run: cargo test -p control-table --features host -- --skip derive_compile_fail --skip safe_api_compile_fail
+        run: cargo test -p control-table --features host -- --skip compile_fail
       - name: cargo test --features bitflags,host
-        run: cargo test --workspace --features control-table/bitflags,control-table/host -- --skip derive_compile_fail --skip safe_api_compile_fail --skip flags_compile_fail
+        run: cargo test --workspace --features control-table/bitflags,control-table/host -- --skip compile_fail
       - name: cargo doc (warnings and missing docs denied)
         run: cargo doc --workspace --no-deps --features control-table/bitflags,control-table/host
         env:
@@ -52,8 +55,15 @@ jobs:
           cargo run --example hooks
           cargo run --example flags --features control-table/bitflags
           cargo run --example export --features control-table/host
-      - name: Install Rust 1.92 (rust-version)
+
+  msrv:
+    name: rust 1.92 (rust-version)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust 1.92
         uses: dtolnay/rust-toolchain@1.92
+      - uses: Swatinem/rust-cache@v2
       - name: cargo build on rust-version
         run: |
           cargo +1.92 build --workspace
@@ -66,13 +76,27 @@ jobs:
       FEATURES: control-table/fn-align,control-table/defmt,control-table/bitflags,control-table/host
     steps:
       - uses: actions/checkout@v4
-      # rust-src: three ui fixtures quote lines of core's source in their error.
-      - name: Install Rust (nightly + clippy + rust-src)
+      - name: Install Rust (nightly + clippy)
         uses: dtolnay/rust-toolchain@nightly
         with:
-          components: clippy, rust-src
+          components: clippy
       - uses: Swatinem/rust-cache@v2
       - name: cargo clippy
         run: cargo +nightly clippy --workspace --tests --features "$FEATURES" -- -D warnings
-      - name: cargo test (trybuild ui fixtures included)
-        run: cargo +nightly test --workspace --features "$FEATURES"
+      - name: cargo test
+        run: cargo +nightly test --workspace --features "$FEATURES" -- --skip compile_fail
+
+  # The shared cell's claim is about data races, which only Miri sees: the
+  # thread tests pass natively with plain loads too.
+  miri:
+    name: miri
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust (nightly + miri)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo miri test
+        run: cargo +nightly miri test -p control-table --features bitflags --lib --test shared_cell --test gap_rules --test flags_field --test as_field

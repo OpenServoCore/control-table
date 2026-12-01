@@ -9,8 +9,6 @@ error[E0308]: mismatched types
 note: method defined here
   --> src/map.rs
    |
-   | pub trait RegisterFile: RegisterMap {
-...
    |     fn read(&self, addr: u16, dst: &mut [u8]) -> Result<(), Error> {
    |        ^^^^
 

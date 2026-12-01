@@ -204,7 +204,7 @@ The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DAT
 
 ## Status
 
-This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui`, `tests/ui_safe` and `tests/ui_flags` are checked against nightly's wording, so run them there, with the `rust-src` component installed.
+This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui`, `tests/ui_safe` and `tests/ui_flags` quote the compiler's wording, so they are kept in step with the current stable release. Run them with `cargo test --features bitflags`, with the `rust-src` component installed. When a new release rewords an error, `TRYBUILD=overwrite cargo test --features bitflags` writes the fixtures again.
 
 ## License
 
