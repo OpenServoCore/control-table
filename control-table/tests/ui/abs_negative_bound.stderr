@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: with `abs` a rule compares magnitudes, so its constant must be from 0 to the field type's largest value
+ --> tests/ui/abs_negative_bound.rs:5:10
+  |
+5 | #[derive(Block)]
+  |          ^^^^^ evaluation of `_` failed inside this call
+  |
+note: inside `control_table::__private::assert_rule_const`
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/rules.rs
+  |
+  |           _ if abs => assert!(
+  |  _____________________-
+  | |             v >= 0 && v <= signed_max,
+  | |             "with `abs` a rule compares magnitudes, so its constant must be from 0 to the field type's largest value"
+  | |         ),
+  | |_________- in this macro invocation

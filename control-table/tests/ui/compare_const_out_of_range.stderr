@@ -1,0 +1,20 @@
+error[E0080]: evaluation panicked: a compare constant does not fit the field's type
+ --> tests/ui/compare_const_out_of_range.rs:5:10
+  |
+5 | #[derive(Block)]
+  |          ^^^^^ evaluation of `_` failed inside this call
+  |
+note: inside `control_table::__private::assert_rule_const`
+ --> $RUST/core/src/panic.rs
+  |
+  |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
+  |
+ ::: src/rules.rs
+  |
+  |           _ => assert!(
+  |  ______________-
+  | |             v >= 0 && v <= unsigned_max,
+  | |             "a compare constant does not fit the field's type"
+  | |         ),
+  | |_________- in this macro invocation

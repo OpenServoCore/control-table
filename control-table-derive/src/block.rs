@@ -146,6 +146,17 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             });
         }
 
+        if let Type::Path(tp) = innermost(ty)
+            && (tp.path.is_ident("usize") || tp.path.is_ident("isize"))
+        {
+            return Err(syn::Error::new(
+                ty.span(),
+                "`usize` and `isize` change size from one target to another, so the host and \
+                 the device would lay the table out differently. Use a fixed-width integer \
+                 like `u32`.",
+            ));
+        }
+
         let init = field_init_for_type(ty);
         new_inits.push(quote!(#name: #init));
         size_terms.push(quote!(::core::mem::size_of::<#ty>()));
@@ -299,6 +310,35 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                     }
                 };
                 let abs = attrs.abs && signed;
+                // Each constant must be a value the field can hold.
+                let mut check_const = |expr: &Expr, op: CmpOp| {
+                    if let Expr::Reference(_) = expr {
+                        return;
+                    }
+                    let kind = match op {
+                        CmpOp::Bits => quote!(::control_table::__private::CONST_BITS),
+                        CmpOp::MaxOnes => quote!(::control_table::__private::CONST_MAX_ONES),
+                        _ => quote!(::control_table::__private::CONST_COMPARE),
+                    };
+                    type_checks.push(quote! {
+                        const _: () = ::control_table::__private::assert_rule_const(
+                            (#expr) as i128,
+                            #width as usize,
+                            #signed,
+                            #abs,
+                            #kind,
+                        );
+                    });
+                };
+                for (op, expr) in &attrs.compares {
+                    if let CmpOp::Within = op {
+                        let (lo, hi) = within_pair(expr)?;
+                        check_const(lo, *op);
+                        check_const(hi, *op);
+                    } else {
+                        check_const(expr, *op);
+                    }
+                }
                 for (op, expr) in &attrs.compares {
                     let op_const = op.const_tokens();
                     let mut spec =
@@ -856,7 +896,7 @@ fn field_init_for_type(ty: &Type) -> TokenStream2 {
 /// carries no auto-enum rule ([`is_primitive`]). One list so a new width can't be
 /// added to one consumer and forgotten in the other.
 const PRIMITIVE_INTS: &[&str] = &[
-    "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128", "usize", "isize",
+    "u8", "u16", "u32", "u64", "u128", "i8", "i16", "i32", "i64", "i128",
 ];
 
 fn is_primitive(name: &str) -> bool {
@@ -910,10 +950,10 @@ fn field_kind(ty: &Type) -> TokenStream2 {
     {
         match ident.to_string().as_str() {
             "bool" => return quote!(::control_table::descriptor::FieldKind::Bool),
-            "u8" | "u16" | "u32" | "u64" | "u128" | "usize" => {
+            "u8" | "u16" | "u32" | "u64" | "u128" => {
                 return quote!(::control_table::descriptor::FieldKind::UInt);
             }
-            "i8" | "i16" | "i32" | "i64" | "i128" | "isize" => {
+            "i8" | "i16" | "i32" | "i64" | "i128" => {
                 return quote!(::control_table::descriptor::FieldKind::Int);
             }
             "f32" | "f64" => return quote!(::control_table::descriptor::FieldKind::Bytes),
@@ -1025,4 +1065,22 @@ pub(crate) fn default_init_for_type(ty: &Type) -> TokenStream2 {
         }
     }
     quote!(<#ty>::new())
+}
+
+/// A `#[ct_section(skip)]` or `#[ct_table(skip)]` field is reserved bytes:
+/// an integer or an array of integers. Any other type could have padding,
+/// which a read of the register map would expose.
+pub(crate) fn check_reserved(ty: &Type) -> syn::Result<()> {
+    let elem = innermost(ty);
+    let is_int = matches!(elem, Type::Path(tp)
+        if tp.path.get_ident().is_some_and(|i| PRIMITIVE_INTS.contains(&i.to_string().as_str())));
+    if is_int {
+        Ok(())
+    } else {
+        Err(syn::Error::new(
+            ty.span(),
+            "A skipped field is reserved bytes. Its type must be an integer or an array of \
+             integers, like `[u8; 6]`.",
+        ))
+    }
 }

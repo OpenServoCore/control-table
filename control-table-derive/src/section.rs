@@ -57,6 +57,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         size_terms.push(quote!(::core::mem::size_of::<#ty>()));
 
         if crate::common::parse_field_skip(&field.attrs, "ct_section")? {
+            crate::block::check_reserved(ty)?;
             continue;
         }
         check_block_path(ty)?;

@@ -1,0 +1,5 @@
+error: `usize` and `isize` change size from one target to another, so the host and the device would lay the table out differently. Use a fixed-width integer like `u32`.
+ --> tests/ui/usize_field.rs:7:16
+  |
+7 |     pub total: usize,
+  |                ^^^^^
