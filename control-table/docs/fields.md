@@ -62,7 +62,7 @@ assert_eq!(bytes, [0x02, 0x01]);
 # }
 ```
 
-A token for an array field has [`Field::at`], which returns the token of one element, and [`Field::elems`], which walks them all. [`Field::addr`] returns the same address as the field's `addr` constant.
+A token for an array field has [`Field::at`], which returns the token of one element, and [`Field::elems`], which walks them all. [`Field::addr`] returns the same address as the field's `addr` constant. [`Field::width`] returns the field's width in bytes, the same as the `width` of its descriptor. Both are `const fn`, so a host can size a read from a token at compile time.
 
 `get_elems` and `set_elems` copy a run of an array field's elements to or from a slice. Each takes the array's token, the index of the first element and the slice. Each element moves with the same load or store as `get` or `set`, in address order. The run stops at the end of the slice or of the array, whichever comes first, and both methods return the number of elements copied. A first index at or past the end copies nothing and returns 0. The copy stays a loop of loads and stores and never calls `memcpy`.
 

@@ -44,6 +44,13 @@ impl<S, T, R> Field<S, T, R> {
     pub const fn addr(self) -> u16 {
         self.addr
     }
+
+    /// Returns the field's width in bytes, the size of the type the table
+    /// holds. It is the same value as the `width` of the field's
+    /// descriptor, and for an array it counts every element.
+    pub const fn width(self) -> u16 {
+        size_of::<R>() as u16
+    }
 }
 
 impl<S, T, R, const N: usize> Field<S, [T; N], [R; N]> {
