@@ -100,9 +100,10 @@ mod table;
 /// - No padding. The field sizes must add up to the struct size. Order the
 ///   fields so each is naturally aligned, or fill gaps with `#[ct_field(skip)]`
 ///   reserved fields.
-/// - Each field is an integer (`u8` to `u128`, `i8` to `i128`, `usize`,
-///   `isize`), `f32`, `f64`, `bool`, a type with `#[derive(Enum)]` or
-///   `#[derive(Flags)]`, or an array of those.
+/// - Each field is an integer (`u8` to `u128`, `i8` to `i128`), `f32`,
+///   `f64`, `bool`, a type with `#[derive(Enum)]` or `#[derive(Flags)]`, or
+///   an array of those. `usize` and `isize` are refused, since their size
+///   differs between the device and the host.
 /// - The block and the section that holds it are in the same crate. They can
 ///   be in different modules and in any order.
 ///
@@ -125,7 +126,7 @@ mod table;
 /// | `bits = M` | Every bit set in the field must also be set in the mask `M`. |
 /// | `max_ones = N` | At most `N` bits of the field are set. |
 /// | `within = (LO, HI)` | `LO <= field <= HI`, as one rule. `LO` and `HI` each follow the rules for `V`. A constant must fit in `i16`, or the build fails. |
-/// | `abs` | Every compare on the field uses absolute values on both sides, so `le = 5i8, abs` means `-5 <= field <= 5`. It works on signed fields only and has no effect on an unsigned one. It cannot be used with `within`. |
+/// | `abs` | Every compare on the field uses absolute values on both sides, so `le = 5i8, abs` means `-5 <= field <= 5`. A constant bound is then a magnitude, so a negative one fails the build. It works on signed fields only and has no effect on an unsigned one. It cannot be used with `within`. |
 /// | `off_pair` | Every compare on the field also passes while this field and its partner both read 0. The partner is the other half of the pair aligned to twice the field width, at address `addr ^ width`, and it must be one field of the same width. Use it for a pair of limits where both 0 means "off". |
 /// | `hook = method` | Call `method` of the block's hook trait when a write covers the field. Needs `#[ct_block(hooks = Trait)]`. |
 /// | `hook = Trait::method` | The same, with the trait named in place. |
@@ -133,8 +134,9 @@ mod table;
 ///
 /// The right side `V` of a compare is one of these:
 ///
-/// - A constant expression, like `100u8`, `-5i8` or `MAX_RATIO`. It is cast
-///   to `i32`. Give a literal the field's type so the cast keeps its value.
+/// - A constant expression, like `100u8`, `-5i8` or `MAX_RATIO`. It must be
+///   a value the field's type can hold, or the build fails. With `abs` it is
+///   a magnitude, from 0 up.
 /// - A reference to another field's address constant, like
 ///   `&config::addr::limits::MAX_RATIO`. The rule then compares against that
 ///   field's current value, read with this field's width and sign. The other
@@ -206,6 +208,10 @@ mod table;
 ///   `bits` and `max_ones` keys, and an `Enum` field takes no compare
 ///   keys").
 /// - Two constant bounds on the same side of one field.
+/// - A constant the field's type cannot hold ("a compare constant does not
+///   fit the field's type"), a negative constant with `abs`, a `bits` mask
+///   wider than the field, or `max_ones` past the field's bit count.
+/// - A `usize` or `isize` field.
 /// - `within` without a `(lo, hi)` pair, `within` with `abs`, or a `within`
 ///   constant outside `i16`.
 /// - `off_pair` on a field without compare keys.
@@ -371,7 +377,8 @@ pub fn derive_enum(input: TokenStream) -> TokenStream {
 /// # Field attribute `#[ct_section(skip)]`
 ///
 /// The field is reserved bytes, not a block. It gets no addresses and the host
-/// cannot write it. Use it to fill the section up to `size`.
+/// cannot write it. Use it to fill the section up to `size`. Its type is an
+/// integer or an array of integers, like `[u8; 12]`.
 ///
 /// # What it generates
 ///
@@ -499,7 +506,8 @@ pub fn derive_section(input: TokenStream) -> TokenStream {
 ///
 /// # Field attribute `#[ct_table(skip)]`
 ///
-/// The field is reserved bytes, not a section. The host cannot write it.
+/// The field is reserved bytes, not a section. The host cannot write it. Its
+/// type is an integer or an array of integers.
 ///
 /// # What it generates
 ///

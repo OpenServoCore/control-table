@@ -1,0 +1,5 @@
+error: A skipped field is reserved bytes. Its type must be an integer or an array of integers, like `[u8; 6]`.
+  --> tests/ui/skip_field_with_padding.rs:29:14
+   |
+29 |     pub pad: Padded,
+   |              ^^^^^^

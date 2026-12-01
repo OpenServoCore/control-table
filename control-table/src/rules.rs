@@ -84,6 +84,46 @@ pub const fn within(lo: i32, hi: i32) -> u32 {
     lo as u16 as u32 | (hi as u32) << 16
 }
 
+// What a compare constant is for, in [`assert_rule_const`].
+pub const CONST_COMPARE: u8 = 0;
+pub const CONST_BITS: u8 = 1;
+pub const CONST_MAX_ONES: u8 = 2;
+
+/// Fails the build when a rule's constant cannot be a value of the field it
+/// guards. Such a rule would never fail, or would refuse every write, and
+/// the descriptor would carry a bound the field cannot reach. The Block
+/// derive calls it in a const context for every constant in a rule.
+///
+/// `width` is the field's size in bytes, 1, 2 or 4. With `abs` the rule
+/// compares magnitudes, so the constant is one too.
+pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, kind: u8) {
+    let bits = 8 * width as u32;
+    let unsigned_max = (1i128 << bits) - 1;
+    let signed_max = (1i128 << (bits - 1)) - 1;
+    match kind {
+        CONST_BITS => assert!(
+            v >= 0 && v <= unsigned_max,
+            "a `bits` mask has a bit that the field does not have"
+        ),
+        CONST_MAX_ONES => assert!(
+            v >= 0 && v <= bits as i128,
+            "`max_ones` is negative or more than the number of bits in the field"
+        ),
+        _ if abs => assert!(
+            v >= 0 && v <= signed_max,
+            "with `abs` a rule compares magnitudes, so its constant must be from 0 to the field type's largest value"
+        ),
+        _ if signed => assert!(
+            v >= -signed_max - 1 && v <= signed_max,
+            "a compare constant does not fit the field's type"
+        ),
+        _ => assert!(
+            v >= 0 && v <= unsigned_max,
+            "a compare constant does not fit the field's type"
+        ),
+    }
+}
+
 /// Enum/bool rule: the candidate byte must be one of `allowed`.
 ///
 /// # Safety
@@ -646,6 +686,55 @@ mod tests {
             }],
             UNITS,
         );
+    }
+
+    #[test]
+    fn rule_constants_inside_the_field_type_pass() {
+        assert_rule_const(255, 1, false, false, CONST_COMPARE);
+        assert_rule_const(-128, 1, true, false, CONST_COMPARE);
+        assert_rule_const(127, 1, true, true, CONST_COMPARE);
+        assert_rule_const(i32::MIN as i128, 4, true, false, CONST_COMPARE);
+        assert_rule_const(0xFFFF, 2, false, false, CONST_BITS);
+        assert_rule_const(16, 2, false, false, CONST_MAX_ONES);
+        // `abs` on an unsigned field changes nothing, so the derive passes
+        // `abs = false` for it.
+        assert_rule_const(200, 1, false, false, CONST_COMPARE);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not fit the field's type")]
+    fn a_constant_past_an_unsigned_field_is_refused() {
+        assert_rule_const(300, 1, false, false, CONST_COMPARE);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not fit the field's type")]
+    fn a_negative_constant_on_an_unsigned_field_is_refused() {
+        assert_rule_const(-1, 2, false, false, CONST_COMPARE);
+    }
+
+    #[test]
+    #[should_panic(expected = "does not fit the field's type")]
+    fn a_constant_past_a_signed_field_is_refused() {
+        assert_rule_const(128, 1, true, false, CONST_COMPARE);
+    }
+
+    #[test]
+    #[should_panic(expected = "compares magnitudes")]
+    fn a_negative_constant_with_abs_is_refused() {
+        assert_rule_const(-5, 1, true, true, CONST_COMPARE);
+    }
+
+    #[test]
+    #[should_panic(expected = "`bits` mask")]
+    fn a_mask_wider_than_the_field_is_refused() {
+        assert_rule_const(0x100, 1, false, false, CONST_BITS);
+    }
+
+    #[test]
+    #[should_panic(expected = "`max_ones`")]
+    fn max_ones_past_the_bit_count_is_refused() {
+        assert_rule_const(9, 1, false, false, CONST_MAX_ONES);
     }
 
     #[test]
