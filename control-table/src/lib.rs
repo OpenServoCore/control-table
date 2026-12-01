@@ -28,6 +28,7 @@ mod layout;
 mod map;
 #[doc(hidden)]
 mod rules;
+mod slice;
 mod stage;
 #[doc(hidden)]
 mod units;

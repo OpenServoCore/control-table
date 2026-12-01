@@ -16,6 +16,7 @@ defmt                          = { version = "1", optional = true }
 bitflags                       = { version = "2", optional = true }
 serde                          = { version = "1", features = ["derive"], optional = true }
 serde_json                     = { version = "1", optional = true }
+tinyslice                      = { git = "https://github.com/OpenServoCore/tinyslice", optional = true }
 
 [dev-dependencies]
 trybuild = "1"
@@ -52,6 +53,9 @@ bitflags         = ["dep:bitflags"]
 # `control_table::host`: export descriptors to JSON, read them back and code
 # values. Needs `std`.
 host             = ["dep:serde", "dep:serde_json"]
+# Short copies and searches through `tinyslice`'s inline forms instead of the
+# standard methods. The behavior is the same either way.
+tinyslice        = ["dep:tinyslice"]
 
 [package.metadata.docs.rs]
 all-features = true

@@ -23,6 +23,6 @@ The first release of `control-table` and `control-table-derive`.
 - `unsafe` traits `RegisterMap`, `Scalar` and `SectionOf`, which only the derives implement.
 - A `host` feature with the `control_table::host` module, for host tools. `Descriptor::of` makes an owned copy of a table's `FIELDS` and size that derives `Serialize` and `Deserialize`, `to_json` renders it as pretty JSON, and `check_file` compares a checked-in file with a fresh export. `Descriptor::parse` and `field` read a descriptor back as `FieldInfo` entries, and `decode` and `encode` turn a field's bytes into a `Value` and back by the field's kind, element by element for an array, with `CodecError` when they cannot.
 - `Error` and `ValidationKind`, with `Display`, and `core::error::Error` for `Error`.
-- Features `defmt`, `bitflags` and `host`.
+- Features `defmt`, `bitflags`, `host` and `tinyslice`. With `tinyslice` the short copies and searches use the inline forms of the `tinyslice` crate instead of the standard methods, with the same behavior.
 
 [0.1.0]: https://github.com/OpenServoCore/control-table/releases/tag/v0.1.0

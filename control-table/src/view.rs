@@ -137,26 +137,15 @@ impl<'a> View<'a> {
     }
 }
 
-/// Load `len` bytes (capped at 4) from `p` into a zero-padded `[u8; 4]` with
-/// unrolled byte loads - no per-byte range compares.
+/// Load `len` bytes (capped at 4) from `p` into a zero-padded `[u8; 4]`.
 ///
 /// # Safety
 /// `p` must be valid for `len.min(4)` byte reads.
 unsafe fn load_le4(p: *const u8, len: usize) -> [u8; 4] {
     let mut out = [0u8; 4];
     // SAFETY: caller guarantees `len.min(4)` readable bytes at `p`.
-    unsafe {
-        match len {
-            4.. => out = p.cast::<[u8; 4]>().read_unaligned(),
-            2 => out[..2].copy_from_slice(&p.cast::<[u8; 2]>().read_unaligned()),
-            1 => out[0] = p.read(),
-            3 => {
-                out[..2].copy_from_slice(&p.cast::<[u8; 2]>().read_unaligned());
-                out[2] = p.add(2).read();
-            }
-            0 => {}
-        }
-    }
+    let src = unsafe { core::slice::from_raw_parts(p, len.min(4)) };
+    crate::slice::copy_at_most::<u8, 4>(&mut out, src);
     out
 }
 
