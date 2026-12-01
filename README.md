@@ -139,10 +139,6 @@ No feature is on by default.
 | `host` | The `control_table::host` module, which exports descriptors to JSON, reads them back and turns field bytes into values and back. It is for host tools, and the firmware build leaves it off. | `std`. It brings in `serde` and `serde_json`. |
 | `tinyslice` | The inline forms of the `tinyslice` crate for the short copies and searches, like the copy into a staging buffer and the byte search of the `bool` and enum checks, in place of the standard methods. The behavior is the same. | The `tinyslice` crate. |
 
-## Status
-
-The crate is pre-1.0 and its API can still change. [CHANGELOG.md](CHANGELOG.md) lists what each release has.
-
 ## Contributing
 
 Bug reports and pull requests are welcome on [GitHub](https://github.com/OpenServoCore/control-table). CI runs these on every pull request, and they can be run locally first:
