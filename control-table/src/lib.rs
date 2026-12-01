@@ -659,7 +659,7 @@
 //!
 //! # The host side
 //!
-//! The `host` feature adds the [`host`](host/index.html) module. It writes a
+//! The `host` feature adds the `host` module. It writes a
 //! table's descriptors to a JSON file and reads that file back in a host
 //! tool. It needs `std` and brings in `serde` and `serde_json`, so leave it
 //! off in the firmware build.
@@ -900,7 +900,7 @@
 //! - `defmt` derives `defmt::Format` for [`Error`] and [`ValidationKind`].
 //! - `bitflags` adds the `Flags` derive, which makes a `bitflags` type a
 //!   table field (see [Flag sets](#flag-sets)).
-//! - `host` adds the [`host`](host/index.html) module, which exports
+//! - `host` adds the `host` module, which exports
 //!   descriptors to JSON, reads them back and codes field values (see
 //!   [The host side](#the-host-side)). It needs `std`.
 //! - `fn-align` (nightly) aligns the hot read and write functions to 4 bytes.
