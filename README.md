@@ -181,7 +181,7 @@ The crate docs list every rule, under "Design choices".
 
 ## Docs
 
-Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, flags and bit fields, staged writes with snapshots, write hooks, descriptors, the host side, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors.
+Run `cargo doc -p control-table --open`. The crate docs explain the model, the plain table and the shared cell, field tokens, flags and bit fields, staged writes with snapshots, write hooks, descriptors, the host side, and every rule for using a table from an interrupt handler. Each derive macro's docs list all of its attributes, what it generates and its errors. The text of both is in `control-table/docs` and `control-table-derive/docs`.
 
 The `control-table/examples` folder has five programs that run on a desktop computer:
 
