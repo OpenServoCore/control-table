@@ -2,7 +2,7 @@ Makes a `#[repr(u8)]` enum a table field.
 
 A block field of this type only takes a byte that is one of the variants. Any other byte is refused with `ValidationKind::Enum`. The field starts at the `#[default]` variant, or at the first variant when none is marked.
 
-```
+```rust
 use control_table::{Block, Enum, Error, FieldKind, RegisterFile, Table, ValidationKind};
 
 #[repr(u8)]

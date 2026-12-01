@@ -4,7 +4,7 @@ The firmware reads and sets fields by name with `get` and `set` on the cell, and
 
 `get` and `set` do not run the access checks or the rules. Read-only and compare rules are for the host, and the firmware can set any field. Rust's types already keep a `bool` or enum field valid.
 
-```
+```rust
 # use control_table::{Block, RegisterFile, Table};
 # #[repr(C)]
 # #[derive(Block)]

@@ -1,6 +1,6 @@
 Derives a table from a `#[repr(C)]` struct of sections, and the cell that shares it.
 
-```
+```rust
 use control_table::{Block, RegisterFile, RegisterMap, Table};
 
 #[repr(C)]

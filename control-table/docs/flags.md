@@ -6,7 +6,7 @@ A register often holds a set of flags, like the faults the firmware has seen, or
 
 Turn on the `bitflags` feature and add `bitflags` 2 to the project's `Cargo.toml`. Declare the type as a struct that holds one integer, derive `Flags` on it, and give it its flags with `bitflags! { impl ... }`. The type is then a field type like an enum, and a field of it needs no attribute.
 
-```
+```rust
 # #[cfg(feature = "bitflags")]
 # mod example {
 use bitflags::bitflags;
@@ -87,7 +87,7 @@ Without the feature, use one integer field with `bits = mask` for a set of flags
 
 For a few small values in one integer, like two gains in a `u16`, keep the field an integer and name the packed type with `as`. `get` and `set` then take and return that type, and convert with `From`. Everything else sees the integer. That is the plain table, the rules, the descriptor and the hooks.
 
-```
+```rust
 use bitfield_struct::bitfield;
 use control_table::{Block, RegisterFile, Table};
 

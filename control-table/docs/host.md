@@ -10,7 +10,7 @@ The `host` feature adds the `host` module. It writes a table's descriptors to a 
 
 The export is a few lines in the crate that defines the table:
 
-```no_run
+```rust,no_run
 # #[cfg(feature = "host")]
 # mod example {
 # use control_table::{Block, Table};
@@ -53,7 +53,7 @@ They can go in an example, a small `bin` target or a test. The crate has no comm
 
 When the JSON file is checked in, a test can make sure it stays in step with the table. `host::check_file` compares the file with a fresh export and fails with the first line that differs:
 
-```no_run
+```rust,no_run
 # #[cfg(feature = "host")]
 # mod example {
 # use control_table::{Block, Table};

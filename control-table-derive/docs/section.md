@@ -1,6 +1,6 @@
 Derives a section from a `#[repr(C)]` struct of blocks.
 
-```
+```rust
 use control_table::{Block, Table};
 
 #[repr(C)]

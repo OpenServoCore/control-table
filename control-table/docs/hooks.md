@@ -4,7 +4,7 @@ A hook is a method on a user-defined trait that gets the new value of a field af
 
 The crate does not call hooks on its own. After a write or a commit, call `run_hooks(addr, len, &mut hooks)` on the cell, or on the plain table, with the span that was written. Every hooked field that overlaps the span gets its method called with the field's value. `hooks` is any value that implements the hook traits of the table's blocks. When blocks name different traits, it implements them all. The `hooks` example in the repository has the full setup, and the [`Block`] derive docs have the attribute details.
 
-```
+```rust
 # use control_table::{Block, RegisterFile, Table};
 pub trait Hooks {
     fn on_mode(&mut self, v: u8);

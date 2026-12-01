@@ -30,7 +30,7 @@ The derives check the layout at compile time. A struct with padding, a section w
 
 # Quick start
 
-```
+```rust
 use control_table::{Block, Enum, Error, RegisterFile, Table, ValidationKind};
 
 #[repr(u8)]

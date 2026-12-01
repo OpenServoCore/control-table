@@ -2,7 +2,7 @@ Derives a block from a `#[repr(C)]` struct of fields.
 
 A block groups fields that belong together. Blocks go inside a section (see `Section`), and the field addresses come out of the section's `addr` module.
 
-```
+```rust
 use control_table::{Block, Enum, Error, RegisterFile, Table, ValidationKind};
 
 #[repr(u8)]

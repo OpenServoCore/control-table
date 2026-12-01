@@ -4,7 +4,7 @@ There are two ways to hold a table, and the choice depends on who uses it.
 
 The **plain table** is the `Regs` struct itself. Use it when one context owns the table, or when the caller guards it with a lock of its own, like a `critical_section::Mutex<RefCell<Regs>>`. Its fields are read and changed with ordinary borrows, the same as any other struct. `as_bytes` returns the register map as a byte array. `share` takes `&mut self` and returns a `&RegsCell` for as long as that borrow lasts, so the host-side byte methods work on a plain table too.
 
-```
+```rust
 # use control_table::{Block, Error, RegisterFile, Table, ValidationKind};
 # #[repr(C)]
 # #[derive(Block)]
