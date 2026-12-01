@@ -11,7 +11,7 @@ The first release of `control-table` and `control-table-derive`.
 - `Block`, `Section`, `Table` and `Enum` derive macros that build a register table from `#[repr(C)]` structs and `#[repr(u8)]` enums, with compile-time checks for padding, section sizes and section base addresses.
 - The table struct itself works as a plain table with ordinary borrows. It has `as_bytes`, and `share` for the byte methods over an exclusive borrow.
 - A generated `<Table>Cell` that the main loop and interrupt handlers share without a lock. It has `new`, `from_table`, `get_mut`, `into_inner` and `as_ptr`.
-- Typed access on the cell with `get` and `set` and a `Field` token per field from a generated `field` module. Each call is one atomic load or store of the whole field. Array tokens have `at` and `elems`.
+- Typed access on the cell with `get` and `set` and a `Field` token per field from a generated `field` module. Each call is one atomic load or store of the whole field. A token has `addr` and `width`, both `const fn`. Array tokens have `at` and `elems`.
 - `get_elems` and `set_elems` on the cell, which copy a run of an array field's elements to or from a slice with one atomic load or store per element. The run is clipped to the slice and to the array, and the count copied is returned.
 - Byte access by address and length through `RegisterFile`: `read`, `span`, `write`, `write_split`, `check_split` and the `unsafe` `store_split`. The safe methods load and store each field of up to 4 bytes whole.
 - A `units` module with `unit_width` and the `unsafe` `load_unit`, for code that copies table bytes with the CPU, one volatile load per naturally aligned unit. `store_split` stores with the same units, and the module docs give the rule for both.
