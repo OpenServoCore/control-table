@@ -38,25 +38,3 @@ error[E0599]: no associated function or constant named `new` found for struct `B
    |              ^^^^^^^ associated function or constant not found in `B`
    |
    = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: no method named `dispatch_events` found for struct `B` in the current scope
-  --> tests/ui_flags/flags_compare_le.rs:26:14
-   |
-16 | pub struct B {
-   | ------------ method `dispatch_events` not found for this struct
-...
-26 |     #[derive(Section)]
-   |              ^^^^^^^ method not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)
-
-error[E0599]: no associated function or constant named `ct_dispatch_shared` found for struct `B` in the current scope
-  --> tests/ui_flags/flags_compare_le.rs:26:14
-   |
-16 | pub struct B {
-   | ------------ associated function or constant `ct_dispatch_shared` not found for this struct
-...
-26 |     #[derive(Section)]
-   |              ^^^^^^^ associated function or constant not found in `B`
-   |
-   = note: this error originates in the derive macro `Section` (in Nightly builds, run with -Z macro-backtrace for more info)

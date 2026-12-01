@@ -256,7 +256,7 @@ fn the_cell_dispatches_hooks_without_a_table_reference() {
     let cell = RegsCell::new();
     cell.write(a::SPARE, &[3]).unwrap();
     let mut seen = Seen(None);
-    cell.dispatch_events(a::SPARE, 1, &mut seen);
+    cell.run_hooks(a::SPARE, 1, &mut seen);
     assert_eq!(seen.0, Some(3));
 }
 

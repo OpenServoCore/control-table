@@ -1,13 +1,12 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::spanned::Spanned;
-use syn::{Attribute, Data, DeriveInput, Expr, Fields, Ident, Path, Type, TypePath};
+use syn::{Attribute, Data, DeriveInput, Expr, Fields, Ident, Type, TypePath};
 
 #[derive(Default)]
 struct SectionAttrs {
     base: Option<Expr>,
     size: Option<Expr>,
-    hooks: Option<Path>,
 }
 
 pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
@@ -41,7 +40,6 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             "Section requires `#[ct_section(size = ...)]`",
         )
     })?;
-    let hooks_bound = attrs.hooks;
 
     let mut size_terms: Vec<TokenStream2> = Vec::new();
     let mut new_inits: Vec<TokenStream2> = Vec::new();
@@ -187,17 +185,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
     let addr_mod_doc = format!("Table addresses of the fields in `{struct_ty}`.");
     let field_mod_doc = format!("Field tokens of the fields in `{struct_ty}`.");
-    let dispatch_calls: Vec<TokenStream2> = block_idents
+    let run_hooks = quote!(::control_table::__private::RunHooks<H>);
+    let hook_calls: Vec<TokenStream2> = block_idents
         .iter()
+        .zip(&block_tys)
         .zip(&base_exprs)
-        .map(|(name, base_expr)| {
+        .map(|((name, ty), base_expr)| {
             quote! {
-                self.#name.dispatch_events(abs_addr, len, #base_expr, hooks);
+                <#ty as #run_hooks>::run_hooks(&self.#name, addr, len, #base_expr, hooks);
             }
         })
         .collect();
-
-    let shared_calls: Vec<TokenStream2> = block_idents
+    let shared_hook_calls: Vec<TokenStream2> = block_idents
         .iter()
         .zip(&block_tys)
         .zip(&base_exprs)
@@ -206,22 +205,22 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 // SAFETY: `p` points to this section in a cell, so the field
                 // pointer points to the block inside it.
                 unsafe {
-                    <#ty>::ct_dispatch_shared(&raw mut (*p).#name, abs_addr, len, #base_expr, hooks);
+                    <#ty as #run_hooks>::run_hooks_shared(
+                        &raw mut (*p).#name, addr, len, #base_expr, hooks,
+                    );
                 }
             }
         })
         .collect();
-
-    let where_clause = crate::common::hooks_where_clause(&hooks_bound);
-    let dispatch_args = if dispatch_calls.is_empty() {
-        quote!(_abs_addr: u16, _len: u16, _hooks: &mut H)
+    let hook_args = if block_idents.is_empty() {
+        quote!(_addr: u16, _len: u16, _base: u16, _hooks: &mut H)
     } else {
-        quote!(abs_addr: u16, len: u16, hooks: &mut H)
+        quote!(addr: u16, len: u16, _base: u16, hooks: &mut H)
     };
-    let shared_args = if dispatch_calls.is_empty() {
-        quote!(_p: *mut Self, #dispatch_args)
+    let hook_p = if block_idents.is_empty() {
+        quote!(_p)
     } else {
-        quote!(p: *mut Self, #dispatch_args)
+        quote!(p)
     };
 
     Ok(quote! {
@@ -284,27 +283,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
         }
 
-        impl #struct_ty {
-            /// Calls the hook of every hooked field that overlaps
-            /// `[abs_addr, abs_addr + len)`.
-            pub fn dispatch_events<H>(
-                &self,
-                #dispatch_args,
-            ) #where_clause {
-                #(#dispatch_calls)*
+        // A hooks value fits this section when it fits every block in it.
+        #[allow(private_bounds)]
+        impl<H: ?Sized> #run_hooks for #struct_ty
+        where
+            #(#block_tys: #run_hooks,)*
+        {
+            fn run_hooks(&self, #hook_args) {
+                #(#hook_calls)*
             }
 
-            /// `dispatch_events` through a pointer into a shared cell, with
-            /// no reference to the section.
-            ///
-            /// # Safety
-            ///
-            /// `p` points to this section inside a table cell.
-            #[doc(hidden)]
-            pub unsafe fn ct_dispatch_shared<H>(
-                #shared_args,
-            ) #where_clause {
-                #(#shared_calls)*
+            unsafe fn run_hooks_shared(#hook_p: *mut Self, #hook_args) {
+                #(#shared_hook_calls)*
             }
         }
 
@@ -346,11 +336,8 @@ fn parse_section_attrs(attrs: &[Attribute]) -> syn::Result<SectionAttrs> {
             } else if m.path.is_ident("size") {
                 out.size = Some(m.value()?.parse()?);
                 Ok(())
-            } else if m.path.is_ident("hooks") {
-                out.hooks = Some(m.value()?.parse()?);
-                Ok(())
             } else {
-                Err(m.error("unknown ct_section key (expected base|size|hooks)"))
+                Err(m.error("unknown ct_section key (expected `base` or `size`)"))
             }
         })?;
     }

@@ -525,93 +525,67 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
 fn build_hooks_emit(struct_ty: &Ident, bindings: &[HookBinding<'_>]) -> TokenStream2 {
     let unique_traits = unique_trait_paths(bindings);
+    // The span test of one hooked field, and the call with its value.
+    let call = |b: &HookBinding<'_>, value: TokenStream2| {
+        let field_ident = b.field_ident;
+        let field_ty = b.field_ty;
+        let trait_path = &b.trait_path;
+        let method_ident = &b.method_ident;
+        quote! {
+            {
+                let __f_lo = base as u32
+                    + ::core::mem::offset_of!(#struct_ty, #field_ident) as u32;
+                let __f_hi = __f_lo + ::core::mem::size_of::<#field_ty>() as u32;
+                let __w_lo = addr as u32;
+                let __w_hi = __w_lo + len as u32;
+                if __w_lo < __f_hi && __f_lo < __w_hi {
+                    <H as #trait_path>::#method_ident(hooks, #value);
+                }
+            }
+        }
+    };
     let body: Vec<TokenStream2> = bindings
         .iter()
         .map(|b| {
             let field_ident = b.field_ident;
-            let field_ty = b.field_ty;
-            let trait_path = &b.trait_path;
-            let method_ident = &b.method_ident;
-            quote! {
-                {
-                    let __f_lo = block_base as u32
-                        + ::core::mem::offset_of!(#struct_ty, #field_ident) as u32;
-                    let __f_hi = __f_lo + ::core::mem::size_of::<#field_ty>() as u32;
-                    let __w_lo = abs_addr as u32;
-                    let __w_hi = __w_lo + len as u32;
-                    if __w_lo < __f_hi && __f_lo < __w_hi {
-                        <H as #trait_path>::#method_ident(hooks, self.#field_ident);
-                    }
-                }
-            }
+            call(b, quote!(self.#field_ident))
         })
         .collect();
-
-    let where_clause = if unique_traits.is_empty() {
-        quote!()
-    } else {
-        quote!(where H: #(#unique_traits)+*)
-    };
-
     let shared_body: Vec<TokenStream2> = bindings
         .iter()
         .map(|b| {
             let field_ident = b.field_ident;
-            let field_ty = b.field_ty;
-            let trait_path = &b.trait_path;
-            let method_ident = &b.method_ident;
-            quote! {
-                {
-                    let __f_lo = block_base as u32
-                        + ::core::mem::offset_of!(#struct_ty, #field_ident) as u32;
-                    let __f_hi = __f_lo + ::core::mem::size_of::<#field_ty>() as u32;
-                    let __w_lo = abs_addr as u32;
-                    let __w_hi = __w_lo + len as u32;
-                    if __w_lo < __f_hi && __f_lo < __w_hi {
-                        // SAFETY: the caller's `p` points to this block in a
-                        // cell; the field is loaded one unit at a time.
-                        let __v = unsafe {
-                            ::control_table::__private::load_field(&raw mut (*p).#field_ident)
-                        };
-                        <H as #trait_path>::#method_ident(hooks, __v);
-                    }
-                }
-            }
+            call(
+                b,
+                // SAFETY: the caller's `p` points to this block in a cell.
+                // The field is loaded one unit at a time.
+                quote!(unsafe {
+                    ::control_table::__private::load_field(&raw mut (*p).#field_ident)
+                }),
+            )
         })
         .collect();
 
-    let dispatch_args = if bindings.is_empty() {
-        quote!(_abs_addr: u16, _len: u16, _block_base: u16, _hooks: &mut H)
+    let args = if bindings.is_empty() {
+        quote!(_addr: u16, _len: u16, _base: u16, _hooks: &mut H)
     } else {
-        quote!(abs_addr: u16, len: u16, block_base: u16, hooks: &mut H)
+        quote!(addr: u16, len: u16, base: u16, hooks: &mut H)
     };
-    let shared_args = if bindings.is_empty() {
-        quote!(_p: *mut Self, #dispatch_args)
+    let p = if bindings.is_empty() {
+        quote!(_p)
     } else {
-        quote!(p: *mut Self, #dispatch_args)
+        quote!(p)
     };
 
     quote! {
-        impl #struct_ty {
-            /// Calls the hook of every hooked field that overlaps
-            /// `[abs_addr, abs_addr + len)`, with the block at `block_base`.
-            pub fn dispatch_events<H>(
-                &self,
-                #dispatch_args,
-            ) #where_clause {
+        impl<H: ?Sized #(+ #unique_traits)*> ::control_table::__private::RunHooks<H>
+            for #struct_ty
+        {
+            fn run_hooks(&self, #args) {
                 #(#body)*
             }
 
-            /// `dispatch_events` through a pointer into a shared cell, with
-            /// no reference to the block.
-            ///
-            /// # Safety
-            ///
-            /// `p` points to this block inside a table cell.
-            #[doc(hidden)]
-            pub unsafe fn ct_dispatch_shared<H>(
-                #shared_args,
-            ) #where_clause {
+            unsafe fn run_hooks_shared(#p: *mut Self, #args) {
                 #(#shared_body)*
             }
         }

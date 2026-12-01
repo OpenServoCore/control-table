@@ -1,12 +1,11 @@
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{format_ident, quote};
 use syn::spanned::Spanned;
-use syn::{Attribute, Data, DeriveInput, Expr, Fields, Ident, Path, Type};
+use syn::{Attribute, Data, DeriveInput, Expr, Fields, Ident, Type};
 
 #[derive(Default)]
 struct TableAttrs {
     size: Option<Expr>,
-    hooks: Option<Path>,
 }
 
 pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
@@ -31,7 +30,6 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let size = attrs.size.ok_or_else(|| {
         syn::Error::new(table_ty.span(), "Table requires `#[ct_table(size = ...)]`")
     })?;
-    let hooks_bound = attrs.hooks;
 
     let mut size_terms: Vec<TokenStream2> = Vec::new();
     let mut new_inits: Vec<TokenStream2> = Vec::new();
@@ -135,9 +133,11 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|l| crate::common::fill_loop(quote!(#l::FIELDS), quote!(), quote!(out[__n] = src[i];)))
         .collect();
 
-    let dispatch_calls: Vec<TokenStream2> = sec_idents
+    let run_hooks = quote!(::control_table::__private::RunHooks<H>);
+    let hook_calls: Vec<TokenStream2> = sec_idents
         .iter()
-        .map(|name| quote!(self.#name.dispatch_events(abs_addr, len, hooks);))
+        .zip(&sec_tys)
+        .map(|(name, ty)| quote!(<#ty as #run_hooks>::run_hooks(&self.#name, addr, len, 0, hooks);))
         .collect();
 
     let addr_reexports: Vec<TokenStream2> = sec_idents
@@ -150,14 +150,18 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|name| quote!(pub use super::#name::field as #name;))
         .collect();
 
-    let shared_dispatch_calls: Vec<TokenStream2> = sec_idents
+    let shared_hook_calls: Vec<TokenStream2> = sec_idents
         .iter()
         .zip(&sec_tys)
         .map(|(name, ty)| {
             quote! {
                 // SAFETY: the pointer comes from the cell and points to the
                 // section inside it.
-                unsafe { <#ty>::ct_dispatch_shared(&raw mut (*p).#name, abs_addr, len, hooks) };
+                unsafe {
+                    <#ty as #run_hooks>::run_hooks_shared(
+                        &raw mut (*p).#name, addr, len, 0, hooks,
+                    );
+                }
             }
         })
         .collect();
@@ -180,11 +184,10 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .map(|l| quote!((#l::BASE, #l::SIZE)))
         .collect();
 
-    let where_clause = crate::common::hooks_where_clause(&hooks_bound);
-    let dispatch_args = if dispatch_calls.is_empty() {
-        quote!(_abs_addr: u16, _len: u16, _hooks: &mut H)
+    let hook_args = if sec_idents.is_empty() {
+        quote!(_addr: u16, _len: u16, _hooks: &mut H)
     } else {
-        quote!(abs_addr: u16, len: u16, hooks: &mut H)
+        quote!(addr: u16, len: u16, hooks: &mut H)
     };
 
     // Orphan rules forbid `impl RegisterMap for UnsafeCell<#table_ty>` in the
@@ -203,7 +206,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
     let cell_new_doc = format!("Returns a cell holding `{table_ty}::new()`.");
     let addr_mod_doc = format!("Table addresses of the fields in `{table_ty}`, by section.");
     let field_mod_doc = format!("Field tokens of the fields in `{table_ty}`, by section.");
-    let shared_dispatch_p = if shared_dispatch_calls.is_empty() {
+    let shared_hook_p = if shared_hook_calls.is_empty() {
         quote!()
     } else {
         quote!(let p = self.0.get();)
@@ -334,15 +337,19 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             }
 
             /// Calls the hook of every hooked field that overlaps
-            /// `[abs_addr, abs_addr + len)`, with the field's current value,
-            /// loaded one unit at a time. Call it after a write or a commit
-            /// with the span written.
-            pub fn dispatch_events<H>(
-                &self,
-                #dispatch_args,
-            ) #where_clause {
-                #shared_dispatch_p
-                #(#shared_dispatch_calls)*
+            /// `[addr, addr + len)`, with the field's current value, loaded
+            /// one unit at a time. Call it after a write or a commit with the
+            /// span written.
+            ///
+            /// `hooks` implements every hook trait that a block in the table
+            /// names.
+            #[allow(private_bounds)]
+            pub fn run_hooks<H: ?Sized>(&self, #hook_args)
+            where
+                #(#sec_tys: #run_hooks,)*
+            {
+                #shared_hook_p
+                #(#shared_hook_calls)*
             }
         }
 
@@ -397,13 +404,17 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         impl #table_ty {
             /// Calls the hook of every hooked field that overlaps
-            /// `[abs_addr, abs_addr + len)`, with the field's current value.
-            /// Call it after a write or a commit with the span written.
-            pub fn dispatch_events<H>(
-                &self,
-                #dispatch_args,
-            ) #where_clause {
-                #(#dispatch_calls)*
+            /// `[addr, addr + len)`, with the field's current value. Call it
+            /// after a write or a commit with the span written.
+            ///
+            /// `hooks` implements every hook trait that a block in the table
+            /// names.
+            #[allow(private_bounds)]
+            pub fn run_hooks<H: ?Sized>(&self, #hook_args)
+            where
+                #(#sec_tys: #run_hooks,)*
+            {
+                #(#hook_calls)*
             }
         }
 
@@ -479,11 +490,8 @@ fn parse_table_attrs(attrs: &[Attribute]) -> syn::Result<TableAttrs> {
             if m.path.is_ident("size") {
                 out.size = Some(m.value()?.parse()?);
                 Ok(())
-            } else if m.path.is_ident("hooks") {
-                out.hooks = Some(m.value()?.parse()?);
-                Ok(())
             } else {
-                Err(m.error("unknown ct_table key (expected `size` or `hooks`)"))
+                Err(m.error("unknown ct_table key (expected `size`)"))
             }
         })?;
     }

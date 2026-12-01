@@ -37,7 +37,7 @@
 //!
 //! - `Regs` itself, which stays a plain struct. It can be owned, borrowed and
 //!   changed like any other struct. The derive adds `as_bytes`,
-//!   `share` and `dispatch_events` to it.
+//!   `share` and `run_hooks` to it.
 //! - `RegsCell`, which holds a `Regs` that several contexts share, for example
 //!   in a `static`. Every method on it takes `&self`. It has `get` and `set`
 //!   for typed access from firmware code, and it implements [`RegisterMap`],
@@ -593,13 +593,15 @@
 //!
 //! A hook is a method on a user-defined trait that gets the new value of a
 //! field after a write. Tag the field with `#[ct_field(hook = method)]` and
-//! name the trait with `#[ct_block(hooks = Trait)]`. Add `hooks = Trait` to the
-//! section and the table that hold the block too.
+//! name the trait with `#[ct_block(hooks = Trait)]`. The section and the
+//! table need nothing more.
 //!
 //! The crate does not call hooks on its own. After a write or a commit, call
-//! `dispatch_events(addr, len, &mut hooks)` on the cell, or on the plain table,
+//! `run_hooks(addr, len, &mut hooks)` on the cell, or on the plain table,
 //! with the span that was written. Every hooked field that overlaps the span
-//! gets its method called with the field's value. The `hooks` example in the
+//! gets its method called with the field's value. `hooks` is any value that
+//! implements the hook traits of the table's blocks. When blocks name
+//! different traits, it implements them all. The `hooks` example in the
 //! repository has the full setup, and the [`Block`] derive docs have the
 //! attribute details.
 //!
@@ -622,14 +624,14 @@
 //! #     use control_table::Section;
 //! #     #[repr(C)]
 //! #     #[derive(Section)]
-//! #     #[ct_section(base = 0, size = 2, hooks = super::Hooks)]
+//! #     #[ct_section(base = 0, size = 2)]
 //! #     pub struct Control {
 //! #         pub drive: Drive,
 //! #     }
 //! # }
 //! # #[repr(C)]
 //! # #[derive(Table)]
-//! # #[ct_table(size = 2, hooks = Hooks)]
+//! # #[ct_table(size = 2)]
 //! # pub struct Regs {
 //! #     pub control: control::Control,
 //! # }
@@ -648,7 +650,7 @@
 //! regs.write(a, &[3]).unwrap();
 //!
 //! let mut seen = Seen(None);
-//! regs.dispatch_events(a, 1, &mut seen);
+//! regs.run_hooks(a, 1, &mut seen);
 //! assert_eq!(seen.0, Some(3));
 //! # }
 //! ```
@@ -885,7 +887,7 @@
 //! - A value that spans several fields, like a position and the time it was
 //!   taken, needs a sequence count or an ownership rule that the caller
 //!   provides.
-//! - The crate calls no hook by itself. The caller calls `dispatch_events`
+//! - The crate calls no hook by itself. The caller calls `run_hooks`
 //!   after a write or a commit.
 //!
 //! ## Limits
@@ -939,6 +941,8 @@ pub mod host;
 // The hidden modules hold what `__private` re-exports, so their items stay
 // out of the docs.
 #[doc(hidden)]
+mod hooks;
+#[doc(hidden)]
 mod layout;
 mod map;
 #[doc(hidden)]
@@ -971,6 +975,7 @@ pub mod __private {
     pub use crate::field::{BOOL_ALLOWED, FieldRepr, FieldType, TypeRules};
     #[cfg(feature = "bitflags")]
     pub use crate::flags::*;
+    pub use crate::hooks::RunHooks;
     pub use crate::layout::{BlockLayout, SectionLayout};
     pub use crate::rules::*;
     pub use crate::units::{load_field, store_field, unit_width};

@@ -107,7 +107,7 @@ mod status {
 
     #[repr(C)]
     #[derive(Section)]
-    #[ct_section(base = 0, size = 16, hooks = super::Hooks)]
+    #[ct_section(base = 0, size = 16)]
     pub struct StatusSec {
         pub status: Status,
     }
@@ -115,7 +115,7 @@ mod status {
 
 #[repr(C)]
 #[derive(Table)]
-#[ct_table(size = 16, hooks = Hooks)]
+#[ct_table(size = 16)]
 pub struct Regs {
     pub status: status::StatusSec,
 }
@@ -302,6 +302,6 @@ fn hook_gets_the_flags_value() {
     let regs = RegsCell::new();
     regs.write(a::FAULT_MASK, &[0x04, 0x00]).unwrap();
     let mut seen = Seen(None);
-    regs.dispatch_events(a::FAULT_MASK, 2, &mut seen);
+    regs.run_hooks(a::FAULT_MASK, 2, &mut seen);
     assert_eq!(seen.0, Some(Fault::STALL));
 }
