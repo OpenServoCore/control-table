@@ -121,3 +121,18 @@ fn as_array_gives_typed_elements() {
     regs.read(a::PER_AXIS + 2, &mut bytes).unwrap();
     assert_eq!(bytes, [0xEF, 0xBE]);
 }
+
+#[test]
+fn as_array_runs_convert_each_element() {
+    let regs = RegsCell::new();
+    let src = [Gains::from_bits(0x0123), Gains::from_bits(0x0456)];
+    assert_eq!(regs.set_elems(f::PER_AXIS, 0, &src), 2);
+    let mut bytes = [0u8; 4];
+    regs.read(a::PER_AXIS, &mut bytes).unwrap();
+    assert_eq!(bytes, [0x23, 0x01, 0x56, 0x04]);
+
+    let mut back = [Gains::new(); 3];
+    assert_eq!(regs.get_elems(f::PER_AXIS, 1, &mut back), 1);
+    assert_eq!(back.map(|g| g.into_bits()), [0x0456, 0, 0]);
+    assert_eq!(regs.set_elems(f::PER_AXIS, 2, &src), 0);
+}

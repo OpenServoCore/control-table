@@ -56,7 +56,9 @@ pub use map::{RegisterFile, RegisterMap};
 #[doc(hidden)]
 pub mod __private {
     pub use crate::field::{BOOL_ALLOWED, FieldRepr, FieldType, TypeRules};
-    pub use crate::field_units::{field_unit_width, load_field, store_field};
+    pub use crate::field_units::{
+        field_unit_width, load_elems, load_field, store_elems, store_field,
+    };
     #[cfg(feature = "bitflags")]
     pub use crate::flags::*;
     pub use crate::hooks::RunHooks;

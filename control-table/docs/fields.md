@@ -49,6 +49,12 @@ for (i, point) in f::POINTS.elems().enumerate() {
 }
 assert_eq!(REGS.get(f::POINTS.at(1).unwrap()), 100);
 
+// A run of elements to or from a slice.
+assert_eq!(REGS.set_elems(f::POINTS, 0, &[7, 8, 9]), 2);
+let mut last = [0u16; 4];
+assert_eq!(REGS.get_elems(f::POINTS, 1, &mut last), 1);
+assert_eq!(last, [8, 0, 0, 0]);
+
 // The host sees the same bytes by address.
 let mut bytes = [0u8; 2];
 REGS.read(addr::config::limits::MODEL, &mut bytes).unwrap();
@@ -57,6 +63,8 @@ assert_eq!(bytes, [0x02, 0x01]);
 ```
 
 A token for an array field has [`Field::at`], which returns the token of one element, and [`Field::elems`], which walks them all. [`Field::addr`] returns the same address as the field's `addr` constant.
+
+`get_elems` and `set_elems` copy a run of an array field's elements to or from a slice. Each takes the array's token, the index of the first element and the slice. Each element moves with the same load or store as `get` or `set`, in address order. The run stops at the end of the slice or of the array, whichever comes first, and both methods return the number of elements copied. A first index at or past the end copies nothing and returns 0. The copy stays a loop of loads and stores and never calls `memcpy`.
 
 `get` and `set` take a field of 1, 2 or 4 bytes. Those are the [`Scalar`] types `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, `f32` and `bool`, and every [`Enum`] and `Flags` type. A wider field, like a `u64`, has a token too, but `get` and `set` refuse it at compile time. Such a field is read with the byte methods instead.
 

@@ -93,6 +93,74 @@ pub unsafe fn store_field<T: crate::Scalar>(p: *mut T, v: T) {
     }
 }
 
+/// Loads elements `first..` of the `n`-element array at `p` into `dst`, one
+/// [`load_field`] per element in address order. Returns the count loaded:
+/// `dst.len()` capped at `n - first`, 0 when `first >= n`.
+///
+/// # Safety
+///
+/// `p` points to an `[R; n]` inside a table, from the cell's `UnsafeCell`,
+/// and aligned for `R`.
+#[inline(always)]
+pub unsafe fn load_elems<T: From<R>, R: crate::Scalar>(
+    p: *mut R,
+    n: usize,
+    first: usize,
+    dst: &mut [T],
+) -> usize {
+    let Some(left) = n.checked_sub(first) else {
+        return 0;
+    };
+    // `black_box` hides a count the caller makes constant. Folded, the loop
+    // unrolls to a load and a store per element, 64 instructions for 32
+    // `i16` on RV32 against about 20 with the loop kept.
+    let count = core::hint::black_box(left).min(dst.len());
+    let dst = dst.get_mut(..count).unwrap_or_default();
+    // SAFETY: `first <= n`, so `src` stays inside the array or one past it.
+    let mut src = unsafe { p.add(first) };
+    for d in dst {
+        // SAFETY: `count <= n - first`, so every load is an element of the
+        // array, as `load_field` needs.
+        unsafe {
+            *d = T::from(load_field(src));
+            src = src.add(1);
+        }
+    }
+    count
+}
+
+/// Stores `src` into elements `first..` of the `n`-element array at `p`, one
+/// [`store_field`] per element in address order. Returns the count stored,
+/// capped as [`load_elems`].
+///
+/// # Safety
+///
+/// As [`load_elems`].
+#[inline(always)]
+pub unsafe fn store_elems<T: Copy, R: crate::Scalar + From<T>>(
+    p: *mut R,
+    n: usize,
+    first: usize,
+    src: &[T],
+) -> usize {
+    let Some(left) = n.checked_sub(first) else {
+        return 0;
+    };
+    // `black_box`: as in `load_elems`.
+    let count = core::hint::black_box(left).min(src.len());
+    let src = src.get(..count).unwrap_or_default();
+    // SAFETY: as in `load_elems`.
+    let mut dst = unsafe { p.add(first) };
+    for &v in src {
+        // SAFETY: as in `load_elems`.
+        unsafe {
+            store_field(dst, R::from(v));
+            dst = dst.add(1);
+        }
+    }
+    count
+}
+
 /// The unit start bits of the aligned word at table address `word`.
 #[inline(always)]
 fn unit_nibble(units: &[u32], word: usize) -> u32 {

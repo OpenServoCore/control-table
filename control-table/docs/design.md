@@ -4,7 +4,7 @@ This crate is built for small chips that run a fast control loop. Therefore no c
 
 ## What a reader sees
 
-The cell moves every field of 1, 2 or 4 bytes with one atomic load or one atomic store of the field's own width. That holds for `get` and `set`, and for the byte methods `read`, `write`, `write_split` and `commit_staged`. So a reader that interrupts a writer sees each such field either all old or all new. Two fields can come from different moments, for example when a write happens between the reader's two loads. An array moves one element at a time. A field wider than 4 bytes, like a `u64`, moves in 4-byte pieces, so a reader can see it half written.
+The cell moves every field of 1, 2 or 4 bytes with one atomic load or one atomic store of the field's own width. That holds for `get` and `set`, for each element that `get_elems` and `set_elems` move, and for the byte methods `read`, `write`, `write_split` and `commit_staged`. So a reader that interrupts a writer sees each such field either all old or all new. Two fields can come from different moments, for example when a write happens between the reader's two loads. An array moves one element at a time. A field wider than 4 bytes, like a `u64`, moves in 4-byte pieces, so a reader can see it half written.
 
 The loads and stores are `Relaxed` atomics, and there are no fences. Each field still moves whole on a chip with more than one core. However, they put no order between two fields.
 
