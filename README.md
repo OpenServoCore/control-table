@@ -98,7 +98,7 @@ These go in `#[ct_field(...)]` on a block field:
 - `bits = mask` allows only the bits in the mask, and `max_ones = n` limits how many bits are set.
 - `abs` compares absolute values. `off_pair` lets a pair of limits both be 0 to mean off.
 
-A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those. An array of `bool` or of an enum is checked element by element.
+A `bool` field only takes 0 or 1, and a field of a `#[derive(Enum)]` type only takes its variants. You do not have to add anything for those. An array of `bool` or of an enum is checked element by element. For a set of flags, I would use one integer field with `bits` and not an array of `bool`.
 
 The host's writes run these checks. The firmware's own `set` does not, so the firmware can set a read-only field or a value past a bound.
 
@@ -108,9 +108,17 @@ I built control-table for small chips that run a fast control loop. So no call t
 
 The shared cell moves each field of 1, 2 or 4 bytes with one atomic load or store of the field's own width. So a reader that interrupts a writer, like a bus handler that interrupts the control loop, sees each such field either all old or all new. Two fields can come from different moments, and a field wider than 4 bytes can be seen half written.
 
-The types refuse the mistakes that would break memory safety. Safe code cannot hold a reference into the shared table, keep the bytes from `read` across a write, put a byte that is not one of its values into a `bool` or enum field (array elements included), commit staged writes to another table, use a field token on another table, or describe a layout by hand. A compare against another field of a different width fails the build.
+Safe code cannot do any of these, because each one could break memory safety:
 
-In a few places Rust's types cannot express a fast path that firmware needs. There I kept the fast path, marked it `unsafe` and wrote down the rule you keep. These are `store_split`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
+- hold a reference into the shared table
+- keep the bytes from `read` across a write
+- put a byte that is not one of its values into a `bool` or enum field, array elements included
+- commit staged writes to another table, or use a field token on another table
+- describe a layout by hand
+
+A compare against another field of a different width fails the build.
+
+In a few places Rust's types cannot express a fast path that firmware needs. There I kept the fast path, marked it `unsafe` and wrote down the rule you have to follow. These are `store_split`, access through the cell's `as_ptr`, reading a `span`, and the traits and functions that only the derives use.
 
 These are the rules you meet first:
 
@@ -145,7 +153,7 @@ The staging buffer sizes are set at build time with the `CONTROL_TABLE_STAGE_DAT
 
 ## Status
 
-This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui` and `tests/ui_safe` are checked against nightly's wording, so run them there.
+This is pre-1.0 and the API will still move. It builds on stable Rust 1.92 or newer, for any target with 32-bit atomic load and store. Only the `fn-align` feature needs a nightly compiler. The compile-error fixtures in `tests/ui` and `tests/ui_safe` are checked against nightly's wording, so run them there, with the `rust-src` component installed.
 
 ## License
 

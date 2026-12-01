@@ -596,7 +596,9 @@
 //!
 //! - Each host-writable `bool` or enum byte uses one of the table's 255 enum
 //!   rule slots, so an array of them uses one per element. Compare rules have
-//!   their own 255 slots. A table that needs more fails the build.
+//!   their own 255 slots. A table that needs more fails the build. For a
+//!   set of flags, use one integer field with `bits`, which takes one
+//!   compare rule.
 //! - The cell needs 32-bit atomic load and store on the target, with
 //!   `AtomicU16` and `AtomicU32` aligned like `u16` and `u32`. The Table
 //!   derive checks the alignment at build time. A target without 32-bit
