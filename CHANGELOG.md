@@ -25,4 +25,4 @@ The first release of `control-table` and `control-table-derive`.
 - `Error` and `ValidationKind`, with `Display`, and `core::error::Error` for `Error`.
 - Features `defmt`, `bitflags`, `host` and `fn-align` (nightly).
 
-[0.1.0]: https://github.com/OpenServoCore/control-table
+[0.1.0]: https://github.com/OpenServoCore/control-table/releases/tag/v0.1.0
