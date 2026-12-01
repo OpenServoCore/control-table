@@ -17,6 +17,8 @@ extern crate std;
 pub mod descriptor;
 mod error;
 mod field;
+#[doc(hidden)]
+mod field_units;
 #[cfg(feature = "host")]
 pub mod host;
 // The hidden modules hold what `__private` re-exports, so their items stay
@@ -30,8 +32,7 @@ mod map;
 mod rules;
 mod slice;
 mod stage;
-#[doc(hidden)]
-mod units;
+pub mod units;
 #[doc(hidden)]
 mod view;
 
@@ -55,12 +56,12 @@ pub use map::{RegisterFile, RegisterMap};
 #[doc(hidden)]
 pub mod __private {
     pub use crate::field::{BOOL_ALLOWED, FieldRepr, FieldType, TypeRules};
+    pub use crate::field_units::{field_unit_width, load_field, store_field};
     #[cfg(feature = "bitflags")]
     pub use crate::flags::*;
     pub use crate::hooks::RunHooks;
     pub use crate::layout::{BlockLayout, SectionLayout};
     pub use crate::rules::*;
-    pub use crate::units::{load_field, store_field, unit_width};
     pub use crate::view::View;
 }
 

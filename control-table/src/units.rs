@@ -1,16 +1,167 @@
-// The unit engine: every load and store of table bytes. A unit is the piece
-// of a field that moves in one access. A field of up to 4 bytes is one unit,
-// an array is one unit per element, and a wider field is one unit per 4
-// bytes.
-//
-// There are two store paths, and both are needed. `store_fields` follows the
-// table's unit map, so each store is one atomic store of a field's own width:
-// the safe `write` and `commit_staged` use it. `store_units` picks its units
-// from the address alone, which takes fewer instructions, and its stores are
-// plain: the `unsafe` `store_split` uses it, under the rule its docs give.
+//! Copies that move each naturally aligned unit of memory with one access.
+//!
+//! A unit is the largest naturally aligned piece at an address. It is 1 byte
+//! at an odd address, 2 bytes at an address that is 2 mod 4, and 4 bytes at an
+//! address that is 0 mod 4. Near the end of a copy it is narrower when fewer
+//! bytes are left: 1 byte when 1 byte is left, 2 bytes when 2 or 3 are left.
+//! [`unit_width`] gives the width. The units of a copy follow each other in
+//! ascending address order, and no unit crosses a 4-aligned address.
+//!
+//! A copy has two sides. The shared side is memory that an interrupt handler
+//! on the same core can load or store while the copy runs, like a live table.
+//! The private side is memory that nothing else accesses during the copy,
+//! like a frame buffer. The units come from the shared side's address alone.
+//! The shared side sees exactly one volatile access per unit, of the unit's
+//! width. The accesses to the private side are plain, and their widths are
+//! not part of the contract, so the private side can be at any address.
+//!
+//! [`load_unit`] is the load side for one unit. A copy out of a table is a
+//! loop over [`unit_width`] and [`load_unit`], which leaves the caller free
+//! to skip a part that DMA copies. [`RegisterFile::store_split`] is the store
+//! side, with the same units.
+//!
+//! # What one access per unit guarantees
+//!
+//! A naturally aligned field of 1, 2 or 4 bytes that lies wholly inside the
+//! copy is covered by exactly one unit. An interrupt is taken between two
+//! instructions. Therefore a copy that an interrupt handler preempts reads
+//! such a field all old or all new, and a handler that preempts a store
+//! sees such a field all old or all new.
+//!
+//! # What it does not guarantee
+//!
+//! - Two fields can come from different moments.
+//! - A field wider than 4 bytes is several units.
+//! - A field that is not naturally aligned, or that the copy covers only in
+//!   part, can be torn.
+//! - A 4-byte unit can cover two 2-byte fields, and a 1-byte unit can be part
+//!   of a wider field. An access of another width that overlaps a unit is not
+//!   ordered against it.
+//! - Nothing holds against a second core, or against a writer that stores a
+//!   field in pieces, like a DMA channel with byte beats.
+//!
+//! Rust's memory model does not describe this case, so it is a rule about the
+//! machine. The safe byte methods of [`RegisterFile`] use an atomic access of
+//! each field's own width instead and need none of it.
+//!
+//! # Example
+//!
+//! A copy of `n` bytes out of shared memory, as a reply that reads a table
+//! does it:
+//!
+//! ```
+//! use control_table::units::{load_unit, unit_width};
+//!
+//! /// Copies `n` bytes from shared memory at `src` to `dst`.
+//! ///
+//! /// # Safety
+//! ///
+//! /// As `load_unit`, for each unit of the `n` bytes.
+//! unsafe fn load_units(dst: *mut u8, src: *const u8, n: usize) {
+//!     let mut i = 0;
+//!     while i < n {
+//!         let w = unit_width(src.addr() + i, n - i);
+//!         // SAFETY: `unit_width` keeps the unit inside the `n` bytes and
+//!         // aligned for `w` at `src`.
+//!         unsafe { load_unit(dst.add(i), src.add(i), w) };
+//!         i += w;
+//!     }
+//! }
+//!
+//! #[repr(C, align(4))]
+//! struct Words([u8; 8]);
+//!
+//! let shared = Words([1, 2, 3, 4, 5, 6, 7, 8]);
+//! let mut out = [0u8; 6];
+//! // SAFETY: `shared` and `out` are valid for the copy and nothing else
+//! // accesses them.
+//! unsafe { load_units(out.as_mut_ptr(), shared.0.as_ptr().add(1), 6) };
+//! assert_eq!(out, [2, 3, 4, 5, 6, 7]);
+//! ```
+//!
+//! [`RegisterFile`]: crate::RegisterFile
+//! [`RegisterFile::store_split`]: crate::RegisterFile::store_split
 
 use crate::slice;
-use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
+
+/// Returns the width in bytes, 1, 2 or 4, of the unit at address `addr` with
+/// `left` bytes of the copy to go.
+///
+/// The width is 1 when `addr` is odd or `left` is below 2, else 2 when
+/// `addr` is 2 mod 4 or `left` is below 4, else 4. The unit is aligned for
+/// its width at `addr`, and it never ends past `left` bytes when `left` is
+/// at least 1.
+#[inline(always)]
+pub const fn unit_width(addr: usize, left: usize) -> usize {
+    if addr & 1 != 0 || left < 2 {
+        1
+    } else if addr & 2 != 0 || left < 4 {
+        2
+    } else {
+        4
+    }
+}
+
+/// Copies one unit of `w` bytes from shared memory at `src` to private memory
+/// at `dst`.
+///
+/// The load is one volatile load of `w` bytes at `src`. The store is one
+/// store of `w` bytes when `dst` is aligned for it, and `w` byte stores in
+/// address order otherwise. The bytes keep their order in memory.
+///
+/// # Safety
+///
+/// The caller guarantees all of the following.
+///
+/// - `w` is 1, 2 or 4.
+/// - `src` is aligned for `w` and valid for a volatile read of `w` bytes.
+/// - `dst` is valid for writes of `w` bytes, and nothing else accesses those
+///   bytes during the call. They do not overlap the bytes at `src`.
+/// - Every other party that accesses the bytes at `src` during the call is
+///   an interrupt handler on the same core that accesses each field with one
+///   aligned access. See the [module docs](self) for what the load then
+///   guarantees.
+#[inline(always)]
+pub unsafe fn load_unit(dst: *mut u8, src: *const u8, w: usize) {
+    // SAFETY: the caller's contract above.
+    unsafe {
+        let mut v = match w {
+            4 => src.cast::<u32>().read_volatile(),
+            2 => src.cast::<u16>().read_volatile() as u32,
+            _ => src.read_volatile() as u32,
+        };
+        if dst.addr() & (w - 1) == 0 {
+            match w {
+                4 => dst.cast::<u32>().write(v),
+                2 => dst.cast::<u16>().write(v as u16),
+                _ => dst.write(v as u8),
+            }
+        } else {
+            // Shifting a register keeps this a loop of byte stores. Spelled
+            // with `to_ne_bytes` and an array it compiles to a `memcpy` call.
+            #[cfg(target_endian = "big")]
+            {
+                v <<= 32 - 8 * w;
+            }
+            let mut k = 0;
+            while k < w {
+                #[cfg(target_endian = "little")]
+                {
+                    dst.add(k).write(v as u8);
+                    v >>= 8;
+                }
+                #[cfg(target_endian = "big")]
+                {
+                    dst.add(k).write((v >> 24) as u8);
+                    v <<= 8;
+                }
+                k += 1;
+            }
+        }
+    }
+}
+
+// The store side, which `RegisterFile::store_split` uses.
 
 /// Copy `head` then `tail` to `dst`, one store per naturally aligned unit:
 /// 4 bytes while `dst` is 4-aligned with 4 left, else 2 while 2-aligned with
@@ -67,7 +218,7 @@ unsafe fn store_seam(dst: *mut u8, head: &[u8], tail: &[u8]) {
 /// the count of that word's covered bytes (gathered into `word`), and `tail`
 /// after it.
 #[inline(always)]
-fn seam_split<'a>(
+pub(crate) fn seam_split<'a>(
     dst: usize,
     head: &'a [u8],
     tail: &'a [u8],
@@ -119,281 +270,6 @@ fn copy_run(dst: usize, src: &[u8], store: &mut impl FnMut(usize, [u8; 4], usize
     if let [a] = rest {
         store(i, [*a, 0, 0, 0], 1);
     }
-}
-
-/// The width of one unit of a field of type `T`: its alignment, capped at
-/// 4. A field of up to 4 bytes is one unit, an array one per element, a
-/// wider field one per 4 bytes. Used by the derives for `UNIT_START`.
-pub const fn unit_width<T>() -> usize {
-    let a = align_of::<T>();
-    if a < 4 { a } else { 4 }
-}
-
-/// Loads a field of any table type, one atomic load per unit.
-///
-/// # Safety
-///
-/// `p` points to a `T` inside a table, from the cell's `UnsafeCell`, and
-/// aligned for `T`. The bytes form a valid `T` whatever another context
-/// stores: true for every block field type, since the write checks keep
-/// `bool` and enum bytes valid.
-#[inline(always)]
-pub unsafe fn load_field<T>(p: *mut T) -> T {
-    if size_of::<T>() == 1 {
-        // `transmute_copy` keeps a `bool` or enum's value range visible to the
-        // optimizer; the byte copy below loses it, at two instructions per
-        // `bool` test.
-        // SAFETY: as below, one byte.
-        return unsafe {
-            core::mem::transmute_copy::<u8, T>(&AtomicU8::from_ptr(p.cast()).load(Relaxed))
-        };
-    }
-    let mut out = core::mem::MaybeUninit::<T>::uninit();
-    let src = p.cast::<u8>();
-    let dst = out.as_mut_ptr().cast::<u8>();
-    let w = unit_width::<T>();
-    let mut i = 0;
-    while i < size_of::<T>() {
-        // SAFETY: `i + w <= size_of::<T>()` (the size is a multiple of the
-        // alignment), both sides aligned for `w`.
-        unsafe {
-            let (s, d) = (src.add(i), dst.add(i));
-            match w {
-                4 => d
-                    .cast::<u32>()
-                    .write(AtomicU32::from_ptr(s.cast()).load(Relaxed)),
-                2 => d
-                    .cast::<u16>()
-                    .write(AtomicU16::from_ptr(s.cast()).load(Relaxed)),
-                _ => d.write(AtomicU8::from_ptr(s).load(Relaxed)),
-            }
-        }
-        i += w;
-    }
-    // SAFETY: every byte was written above, and the caller promises they
-    // form a valid `T`.
-    unsafe { out.assume_init() }
-}
-
-/// Stores a [`Scalar`](crate::Scalar) field with one atomic store.
-///
-/// # Safety
-///
-/// `p` points to a `T` inside a table, from the cell's `UnsafeCell`, and
-/// aligned for `T`.
-#[inline(always)]
-pub unsafe fn store_field<T: crate::Scalar>(p: *mut T, v: T) {
-    let v = core::mem::MaybeUninit::new(v);
-    let src = v.as_ptr().cast::<u8>();
-    let dst = p.cast::<u8>();
-    let w = unit_width::<T>();
-    let mut i = 0;
-    while i < size_of::<T>() {
-        // SAFETY: as `load_field`; a `Scalar` has no padding, so every source
-        // byte is initialized.
-        unsafe {
-            let (s, d) = (src.add(i), dst.add(i));
-            match w {
-                4 => AtomicU32::from_ptr(d.cast()).store(s.cast::<u32>().read(), Relaxed),
-                2 => AtomicU16::from_ptr(d.cast()).store(s.cast::<u16>().read(), Relaxed),
-                _ => AtomicU8::from_ptr(d).store(s.read(), Relaxed),
-            }
-        }
-        i += w;
-    }
-}
-
-/// The unit start bits of the aligned word at table address `word`.
-#[inline(always)]
-fn unit_nibble(units: &[u32], word: usize) -> u32 {
-    (units.get(word / 32).copied().unwrap_or(!0) >> (word % 32)) & 0xF
-}
-
-/// The unit holding byte `off` of an aligned word whose start bits are `nib`,
-/// as (first byte, width). Every answer is aligned for its width and holds
-/// byte `off`, whatever `nib` is.
-#[inline(always)]
-fn unit_of(nib: u32, off: usize) -> (usize, usize) {
-    if nib == 1 {
-        (0, 4)
-    } else if off < 2 {
-        if nib & 2 != 0 { (off, 1) } else { (0, 2) }
-    } else if nib & 8 != 0 {
-        (off, 1)
-    } else {
-        (2, 2)
-    }
-}
-
-/// Walks the units `[lo, lo + len)` touches, in address order:
-/// `f(unit start, width, unit bytes before the span, unit bytes covered)`.
-#[inline(always)]
-fn plan_run(units: &[u32], lo: usize, len: usize, mut f: impl FnMut(usize, usize, usize, usize)) {
-    let hi = lo + len;
-    let mut a = lo;
-    while a < hi {
-        let word = a & !3;
-        let (first, w) = unit_of(unit_nibble(units, word), a & 3);
-        let u = word + first;
-        let end = u + w;
-        f(u, w, a - u, end.min(hi) - a);
-        a = end;
-    }
-}
-
-/// # Safety
-/// `p` is aligned for `w` and valid for `w` bytes, from the cell.
-#[inline(always)]
-pub(crate) unsafe fn load_unit(p: *mut u8, w: usize) -> [u8; 4] {
-    // SAFETY: forwarded.
-    unsafe {
-        match w {
-            4 => AtomicU32::from_ptr(p.cast()).load(Relaxed).to_ne_bytes(),
-            2 => {
-                let h = AtomicU16::from_ptr(p.cast()).load(Relaxed).to_ne_bytes();
-                [h[0], h[1], 0, 0]
-            }
-            _ => [AtomicU8::from_ptr(p).load(Relaxed), 0, 0, 0],
-        }
-    }
-}
-
-/// # Safety
-/// As [`load_unit`].
-#[inline(always)]
-unsafe fn store_unit(p: *mut u8, w: usize, v: [u8; 4]) {
-    // SAFETY: forwarded.
-    unsafe {
-        match w {
-            4 => AtomicU32::from_ptr(p.cast()).store(u32::from_ne_bytes(v), Relaxed),
-            2 => AtomicU16::from_ptr(p.cast()).store(u16::from_ne_bytes([v[0], v[1]]), Relaxed),
-            _ => AtomicU8::from_ptr(p).store(v[0], Relaxed),
-        }
-    }
-}
-
-/// A unit the span covers in part: load it, lay the `n` covered bytes over it
-/// from byte `skip`, store it whole. Returns the rest of `src`.
-///
-/// # Safety
-/// As [`load_unit`].
-#[cold]
-#[inline(never)]
-unsafe fn merge_unit(p: *mut u8, w: usize, skip: usize, n: usize, src: &[u8]) -> &[u8] {
-    // SAFETY: forwarded.
-    let mut v = unsafe { load_unit(p, w) };
-    let k = slice::copy_at_most::<u8, 4>(
-        v.get_mut(skip..).unwrap_or(&mut []),
-        src.get(..n).unwrap_or(src),
-    );
-    let rest = src.get(k..).unwrap_or(&[]);
-    // SAFETY: forwarded.
-    unsafe { store_unit(p, w, v) };
-    rest
-}
-
-/// Stores `src` at table address `lo`, one atomic store per unit of the
-/// field it lands in.
-///
-/// # Safety
-/// `lo + src.len() <= SIZE` of the map `base` and `units` come from.
-#[inline(never)]
-unsafe fn store_run(base: *mut u8, units: &[u32], lo: usize, src: &[u8]) {
-    let mut rest = src;
-    plan_run(units, lo, src.len(), |u, w, skip, n| {
-        // SAFETY: the unit holds a byte of the span, inside the map, and is
-        // aligned for its width (`RegisterMap::UNIT_START`).
-        let p = unsafe { base.add(u) };
-        // SAFETY: as above.
-        unsafe {
-            match (n == w, w, rest) {
-                (true, 4, [a, b, c, d, r @ ..]) => {
-                    store_unit(p, 4, [*a, *b, *c, *d]);
-                    rest = r;
-                }
-                (true, 2, [a, b, r @ ..]) => {
-                    store_unit(p, 2, [*a, *b, 0, 0]);
-                    rest = r;
-                }
-                (true, 1, [a, r @ ..]) => {
-                    store_unit(p, 1, [*a, 0, 0, 0]);
-                    rest = r;
-                }
-                _ => rest = merge_unit(p, w, skip, n, rest),
-            }
-        }
-    });
-}
-
-/// [`store_run`] for `head` then `tail`. The aligned word holding the seam
-/// is gathered on the stack, so a unit across the seam lands in one store.
-/// Units never cross a 4-aligned address, so the three runs split no unit.
-///
-/// # Safety
-/// `lo + head.len() + tail.len() <= SIZE`, as [`store_run`].
-pub(crate) unsafe fn store_fields(
-    base: *mut u8,
-    units: &[u32],
-    lo: usize,
-    head: &[u8],
-    tail: &[u8],
-) {
-    // SAFETY (all three runs): `pre`, the gathered bytes and `post` tile the
-    // span in order.
-    if tail.is_empty() {
-        return unsafe { store_run(base, units, lo, head) };
-    }
-    let mut word = [0u8; 4];
-    let (pre, n, post) = seam_split(lo, head, tail, &mut word);
-    unsafe {
-        store_run(base, units, lo, pre);
-        store_run(base, units, lo + pre.len(), word.get(..n).unwrap_or(&[]));
-        store_run(base, units, lo + pre.len() + n, post);
-    }
-}
-
-/// Copies the table bytes at `lo` into `dst`, one atomic load per unit.
-///
-/// # Safety
-/// `lo + dst.len() <= SIZE` of the map `base` and `units` come from.
-#[inline(never)]
-pub(crate) unsafe fn read_fields(base: *mut u8, units: &[u32], lo: usize, dst: &mut [u8]) {
-    let len = dst.len();
-    let mut rest = dst;
-    plan_run(units, lo, len, |u, w, skip, n| {
-        // SAFETY: as in `store_run`.
-        let v = unsafe { load_unit(base.add(u), w) };
-        match (n == w, w, core::mem::take(&mut rest)) {
-            (true, 4, [a, b, c, d, r @ ..]) => {
-                [*a, *b, *c, *d] = v;
-                rest = r;
-            }
-            (true, 2, [a, b, r @ ..]) => {
-                [*a, *b] = [v[0], v[1]];
-                rest = r;
-            }
-            (true, 1, [a, r @ ..]) => {
-                *a = v[0];
-                rest = r;
-            }
-            (_, _, r) => rest = copy_part(v, skip, n, r),
-        }
-    });
-}
-
-/// The `n` bytes of a loaded unit from byte `skip` into `dst`; returns the
-/// rest of `dst`.
-#[cold]
-#[inline(never)]
-fn copy_part(v: [u8; 4], skip: usize, n: usize, dst: &mut [u8]) -> &mut [u8] {
-    // `skip <= 3`: the shift stays under 32.
-    let b = (u32::from_le_bytes(v) >> (8 * skip)).to_le_bytes();
-    let (now, rest) = match dst.split_at_mut_checked(n.min(dst.len())) {
-        Some(parts) => parts,
-        None => (&mut [][..], &mut [][..]),
-    };
-    slice::copy_at_most::<u8, 4>(now, &b);
-    rest
 }
 
 // Table storage for a test, aligned for every unit width.

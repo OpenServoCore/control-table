@@ -13,6 +13,7 @@ The first release of `control-table` and `control-table-derive`.
 - A generated `<Table>Cell` that the main loop and interrupt handlers share without a lock. It has `new`, `from_table`, `get_mut`, `into_inner` and `as_ptr`.
 - Typed access on the cell with `get` and `set` and a `Field` token per field from a generated `field` module. Each call is one atomic load or store of the whole field. Array tokens have `at` and `elems`.
 - Byte access by address and length through `RegisterFile`: `read`, `span`, `write`, `write_split`, `check_split` and the `unsafe` `store_split`. The safe methods load and store each field of up to 4 bytes whole.
+- A `units` module with `unit_width` and the `unsafe` `load_unit`, for code that copies table bytes with the CPU, one volatile load per naturally aligned unit. `store_split` stores with the same units, and the module docs give the rule for both.
 - `check_values`, which checks the `bool` and enum bytes of an image that is not in a table, like one read back from flash.
 - Field checks in `#[ct_field(...)]`: `access = ro`, `skip`, `lt`, `le`, `gt`, `ge`, `eq`, `ne`, `bits`, `max_ones`, `within`, `abs` and `off_pair`. `bool` and `Enum` fields, and each element of an array of them, get a value check on their own.
 - A `Flags` derive, with the `bitflags` feature, that makes a `bitflags` type a table field. A host-writable field of the type only takes the bits the type defines, `get` and `set` take the type, and the descriptor lists the flag names as `FieldKind::Flags` with a `FlagDesc` per named flag.

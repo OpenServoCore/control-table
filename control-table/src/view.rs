@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::units::load_unit;
+use crate::field_units::load_atomic;
 
 // Live base pointer + size plus one pending overlay, so a check sees the value
 // about to be committed on top of live storage. The overlay is up to two
@@ -92,7 +92,7 @@ impl<'a> View<'a> {
         if hi <= o_lo || lo >= o_hi {
             // SAFETY: `hi <= size`, and the caller makes `[lo, hi)` one
             // aligned unit.
-            return Ok(unsafe { load_unit(self.base.add(lo).cast_mut(), len) });
+            return Ok(unsafe { load_atomic(self.base.add(lo).cast_mut(), len) });
         }
         if lo >= o_lo && hi <= split {
             // SAFETY: `[lo, hi)` lies inside `[o_lo, split)`, so the offset
@@ -119,7 +119,7 @@ impl<'a> View<'a> {
         o_hi: usize,
     ) -> [u8; 4] {
         // SAFETY: forwarded.
-        let mut out = unsafe { load_unit(self.base.add(lo).cast_mut(), len) };
+        let mut out = unsafe { load_atomic(self.base.add(lo).cast_mut(), len) };
         let mut a = lo.max(o_lo);
         let end = (lo + len).min(o_hi);
         while a < end {
