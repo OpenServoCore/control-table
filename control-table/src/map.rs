@@ -1,7 +1,8 @@
 use crate::Error;
+use crate::field_units::{read_fields, store_fields};
 use crate::rules::{self, for_each_rule};
 use crate::stage::StagedWrites;
-use crate::units::{read_fields, store_fields, store_units};
+use crate::units::store_units;
 use crate::view::View;
 
 // Hand-implemented in this crate's tests; the Table derive implements it for
@@ -220,8 +221,9 @@ pub trait RegisterFile: RegisterMap {
     /// naturally aligned unit of 1, 2 or 4 bytes.
     ///
     /// This is the store half of [`write_split`](RegisterFile::write_split),
-    /// with the units picked from the address instead of the fields. A span
-    /// that goes past the end of the map is dropped and nothing is stored.
+    /// with the units picked from the address instead of the fields, as
+    /// [`units`](crate::units) describes them. A span that goes past the end
+    /// of the map is dropped and nothing is stored.
     ///
     /// # Safety
     ///

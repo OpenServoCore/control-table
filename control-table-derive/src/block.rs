@@ -69,7 +69,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             (
                 ::core::mem::offset_of!(#struct_ty, #name) as u16,
                 ::core::mem::size_of::<#ty>() as u16,
-                ::control_table::__private::unit_width::<#ty>() as u16,
+                ::control_table::__private::field_unit_width::<#ty>() as u16,
             )
         });
 
