@@ -9,6 +9,7 @@
 // from the address alone, which takes fewer instructions, and its stores are
 // plain: the `unsafe` `store_split` uses it, under the rule its docs give.
 
+use crate::slice;
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 
 /// Copy `head` then `tail` to `dst`, one store per naturally aligned unit:
@@ -79,9 +80,8 @@ fn seam_split<'a>(
     let (trail, post) = tail
         .split_at_checked((4 - off).min(tail.len()))
         .unwrap_or((tail, &[]));
-    for (b, s) in word.iter_mut().zip(lead.iter().chain(trail)) {
-        *b = *s;
-    }
+    let k = slice::copy_at_most::<u8, 4>(word, lead);
+    slice::copy_at_most::<u8, 4>(word.get_mut(k..).unwrap_or(&mut []), trail);
     (pre, lead.len() + trail.len(), post)
 }
 
@@ -282,17 +282,11 @@ unsafe fn store_unit(p: *mut u8, w: usize, v: [u8; 4]) {
 unsafe fn merge_unit(p: *mut u8, w: usize, skip: usize, n: usize, src: &[u8]) -> &[u8] {
     // SAFETY: forwarded.
     let mut v = unsafe { load_unit(p, w) };
-    let mut rest = src;
-    // A fixed trip count unrolls; a copy loop of unknown count compiles to a
-    // `memcpy` call.
-    for k in 0..4 {
-        if k < n
-            && let (Some(d), [b, r @ ..]) = (v.get_mut(skip + k), rest)
-        {
-            *d = *b;
-            rest = r;
-        }
-    }
+    let k = slice::copy_at_most::<u8, 4>(
+        v.get_mut(skip..).unwrap_or(&mut []),
+        src.get(..n).unwrap_or(src),
+    );
+    let rest = src.get(k..).unwrap_or(&[]);
     // SAFETY: forwarded.
     unsafe { store_unit(p, w, v) };
     rest
@@ -398,13 +392,7 @@ fn copy_part(v: [u8; 4], skip: usize, n: usize, dst: &mut [u8]) -> &mut [u8] {
         Some(parts) => parts,
         None => (&mut [][..], &mut [][..]),
     };
-    match now {
-        [x] => *x = b[0],
-        [x, y] => [*x, *y] = [b[0], b[1]],
-        [x, y, z] => [*x, *y, *z] = [b[0], b[1], b[2]],
-        [x, y, z, t, ..] => [*x, *y, *z, *t] = b,
-        [] => {}
-    }
+    slice::copy_at_most::<u8, 4>(now, &b);
     rest
 }
 

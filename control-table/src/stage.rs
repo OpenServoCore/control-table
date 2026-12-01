@@ -1,4 +1,5 @@
 use crate::Error;
+use crate::slice;
 use core::fmt;
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
@@ -176,11 +177,12 @@ impl<M: ?Sized, const BYTES: usize, const WRITES: usize> StagedWrites<M, BYTES, 
         }
         // SAFETY: the check above leaves room for `total` bytes past
         // `data_off` and for one entry. The copies write exactly those bytes
-        // before the lengths cover them.
+        // before the lengths cover them, and the buffer is owned, so it
+        // overlaps neither source.
         unsafe {
             let dst = self.data.as_mut_ptr().cast::<u8>().add(data_off);
-            copy_bytes(dst, head);
-            copy_bytes(dst.add(head.len()), tail);
+            slice::copy_nonoverlapping(head.as_ptr(), dst, head.len());
+            slice::copy_nonoverlapping(tail.as_ptr(), dst.add(head.len()), tail.len());
             self.entries
                 .as_mut_ptr()
                 .cast::<Entry>()
@@ -220,18 +222,6 @@ impl<M: ?Sized, const BYTES: usize, const WRITES: usize> StagedWrites<M, BYTES, 
                     data.get(e.data_off as usize..e.end()).unwrap_or(&[]),
                 )
             })
-    }
-}
-
-/// Volatile keeps it a loop: a plain copy loop compiles to a `memcpy` call.
-///
-/// # Safety
-/// `dst` must be valid for `src.len()` byte writes.
-#[inline(always)]
-unsafe fn copy_bytes(dst: *mut u8, src: &[u8]) {
-    for (i, &b) in src.iter().enumerate() {
-        // SAFETY: forwarded.
-        unsafe { dst.add(i).write_volatile(b) };
     }
 }
 
