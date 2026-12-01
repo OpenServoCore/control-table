@@ -26,14 +26,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
              of those integers.",
         ));
     }
-    let flags = quote!(<#ty as ::control_table::flags::Flags>);
+    let flags = quote!(<#ty as ::control_table::__private::Flags>);
     // A field spelled through `PublicFlags` must be the internal type that
     // `bitflags!` itself wrote for this type.
     let same_field = if is_primitive_int(inner) {
         quote!()
     } else {
         quote! {
-            const _: fn(#inner) -> <#ty as ::control_table::flags::PublicFlags>::Internal = |x| x;
+            const _: fn(#inner) -> <#ty as ::control_table::__private::PublicFlags>::Internal = |x| x;
         }
     };
     Ok(quote! {
@@ -57,16 +57,16 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         unsafe impl ::control_table::Scalar for #ty {}
 
         // SAFETY: as above, so `ALLOWED` is `None`.
-        unsafe impl ::control_table::TypeRules for #ty {
+        unsafe impl ::control_table::__private::TypeRules for #ty {
             const INIT: Self = <#ty>::empty();
             const ALLOWED: ::core::option::Option<&'static [u8]> = ::core::option::Option::None;
-            const MASK: ::core::option::Option<u32> = ::control_table::flags::mask_rule(
+            const MASK: ::core::option::Option<u32> = ::control_table::__private::mask_rule(
                 <#ty>::all().bits() as u32,
                 ::core::mem::size_of::<#ty>(),
             );
             const KIND: ::control_table::descriptor::FieldKind =
                 ::control_table::descriptor::FieldKind::Flags(&{
-                    const N: usize = ::control_table::flags::named_count(#flags::FLAGS);
+                    const N: usize = ::control_table::__private::named_count(#flags::FLAGS);
                     let mut out = [::control_table::descriptor::FlagDesc { name: "", mask: 0 }; N];
                     let mut i = 0;
                     let mut n = 0;
@@ -75,7 +75,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                         if f.is_named() {
                             out[n] = ::control_table::descriptor::FlagDesc {
                                 name: f.name(),
-                                mask: ::control_table::flags::flag_mask(
+                                mask: ::control_table::__private::flag_mask(
                                     f.value().bits() as u32,
                                     ::core::mem::size_of::<#ty>(),
                                 ),

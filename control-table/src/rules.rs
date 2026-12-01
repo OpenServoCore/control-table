@@ -7,7 +7,8 @@
 // saturating-abs semantics are pinned here (carried over from the deleted
 // rule interpreter) and unit-tested directly instead of per generated copy.
 
-use crate::map::View;
+use crate::map::RegisterMap;
+use crate::view::View;
 use crate::{Error, ValidationKind};
 
 pub const OP_LT: u8 = 0;
@@ -249,13 +250,108 @@ pub const fn assert_rule_units(rules: &[CmpRule], unit_start: &[u32]) {
     }
 }
 
+// Bytes of map per `*_FROM` entry.
+#[doc(hidden)]
+pub const RULE_CHUNK: usize = 32;
+
+// A map's `CMP_FROM`: entry `k` is the first rule that ends past byte
+// `k * RULE_CHUNK`, so no earlier rule can overlap a write starting in chunk
+// `k`. Const-evaluated by the Table derive's generated code.
+#[doc(hidden)]
+pub const fn cmp_from<const N: usize>(rules: &[CmpRule]) -> [u8; N] {
+    assert!(rules.len() <= u8::MAX as usize, "rule index must fit a u8");
+    let mut i = 1;
+    while i < rules.len() {
+        assert!(
+            rules[i - 1].addr <= rules[i].addr,
+            "rules must be address-ordered"
+        );
+        i += 1;
+    }
+    let mut out = [0u8; N];
+    let mut k = 0;
+    while k < N {
+        let mut i = 0;
+        while i < rules.len() && rules[i].end() <= k * RULE_CHUNK {
+            i += 1;
+        }
+        out[k] = i as u8;
+        k += 1;
+    }
+    out
+}
+
+// `cmp_from` for the one-byte enum/bool rules; used by the Table derive's
+// generated code.
+#[doc(hidden)]
+pub const fn allowed_from<const N: usize>(rules: &[AllowedRule]) -> [u8; N] {
+    assert!(
+        rules.len() <= u8::MAX as usize,
+        "more than 255 host-writable bool or enum bytes: each one, array elements included, takes one of the table's 255 allowed rules"
+    );
+    let mut i = 1;
+    while i < rules.len() {
+        assert!(
+            rules[i - 1].addr <= rules[i].addr,
+            "rules must be address-ordered"
+        );
+        i += 1;
+    }
+    let mut out = [0u8; N];
+    let mut k = 0;
+    while k < N {
+        let mut i = 0;
+        while i < rules.len() && (rules[i].addr as usize) < k * RULE_CHUNK {
+            i += 1;
+        }
+        out[k] = i as u8;
+        k += 1;
+    }
+    out
+}
+
+// Run `allowed` on every enum/bool rule, then `cmp` on every compare rule,
+// that overlaps `[lo, hi)`, each in address order; the first error stops
+// the walk. Each walk starts at its `*_FROM` entry for `lo` and stops at
+// the first rule past `hi`. The write check's rule walk, public for tests
+// that pin a derived table's rule set.
+#[doc(hidden)]
+#[inline(always)]
+pub fn for_each_rule<M: RegisterMap + ?Sized>(
+    lo: usize,
+    hi: usize,
+    mut allowed: impl FnMut(&AllowedRule) -> Result<(), Error>,
+    mut cmp: impl FnMut(&CmpRule) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let chunk = lo / RULE_CHUNK;
+    let from = M::ALLOWED_FROM.get(chunk).map_or(0, |&i| i as usize);
+    for r in M::ALLOWED_RULES.get(from..).unwrap_or(&[]) {
+        if r.addr as usize >= hi {
+            break;
+        }
+        if r.addr as usize >= lo {
+            allowed(r)?;
+        }
+    }
+    let from = M::CMP_FROM.get(chunk).map_or(0, |&i| i as usize);
+    for r in M::CMP_RULES.get(from..).unwrap_or(&[]) {
+        if r.addr as usize >= hi {
+            break;
+        }
+        if r.end() > lo {
+            cmp(r)?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    // Table storage for a view: aligned for every unit width.
-    #[repr(align(4))]
-    struct A4<const N: usize>([u8; N]);
+    use crate::map::SectionMeta;
+    use crate::units::A4;
+    use std::vec::Vec;
 
     fn view_over<const N: usize>(storage: &mut A4<N>) -> View<'_> {
         // SAFETY: `storage` outlives the view and nothing else touches it.
@@ -563,5 +659,121 @@ mod tests {
     #[should_panic(expected = "within bound must fit i16")]
     fn within_rejects_a_bound_past_i16() {
         within(0, i16::MAX as i32 + 1);
+    }
+
+    // Rule-start tables: rules straddling chunk edges, duplicates, empty chunks;
+    // the walk must match a full overlap scan for every write.
+
+    const CHUNKED_SIZE: usize = 3 * RULE_CHUNK;
+
+    const fn cmp_at(addr: u16, width: u8) -> CmpRule {
+        CmpRule {
+            addr,
+            spec: spec(width, false, false, OP_LE),
+            val: 0,
+        }
+    }
+
+    const CHUNKED_CMP: &[CmpRule] = &[
+        cmp_at(2, 1),
+        cmp_at(28, 4),
+        cmp_at(30, 2),
+        cmp_at(30, 4),
+        cmp_at(31, 1),
+        cmp_at(33, 2),
+        cmp_at(90, 4),
+    ];
+
+    const CHUNKED_ALLOWED: &[AllowedRule] = &[
+        AllowedRule {
+            addr: 0,
+            allowed: &[0],
+        },
+        AllowedRule {
+            addr: 31,
+            allowed: &[1],
+        },
+        AllowedRule {
+            addr: 32,
+            allowed: &[2],
+        },
+        AllowedRule {
+            addr: 95,
+            allowed: &[3],
+        },
+    ];
+
+    const CHUNKED_CMP_FROM: [u8; 3] = cmp_from(CHUNKED_CMP);
+    const CHUNKED_ALLOWED_FROM: [u8; 3] = allowed_from(CHUNKED_ALLOWED);
+
+    struct Chunked;
+
+    // SAFETY: only the rule walk runs on it; nothing dereferences `base`.
+    unsafe impl RegisterMap for Chunked {
+        const SIZE: usize = CHUNKED_SIZE;
+        const WRITABLE: &'static [u32] = &[!0; 3];
+        const SECTIONS: &'static [SectionMeta] = &[];
+        const CMP_RULES: &'static [CmpRule] = CHUNKED_CMP;
+        const ALLOWED_RULES: &'static [AllowedRule] = CHUNKED_ALLOWED;
+        const CMP_FROM: &'static [u8] = &CHUNKED_CMP_FROM;
+        const ALLOWED_FROM: &'static [u8] = &CHUNKED_ALLOWED_FROM;
+        fn base(&self) -> *mut u8 {
+            core::ptr::null_mut()
+        }
+    }
+
+    #[test]
+    fn rule_starts_skip_only_rules_ending_before_the_chunk() {
+        assert_eq!(CHUNKED_CMP_FROM, [0, 3, 6]);
+        assert_eq!(CHUNKED_ALLOWED_FROM, [0, 2, 3]);
+    }
+
+    #[test]
+    fn rule_walk_matches_a_full_overlap_scan() {
+        for lo in 0..CHUNKED_SIZE {
+            for hi in lo + 1..=CHUNKED_SIZE {
+                let mut a = Vec::<u16>::new();
+                let mut c = Vec::<(u16, u16)>::new();
+                for_each_rule::<Chunked>(
+                    lo,
+                    hi,
+                    |r| {
+                        a.push(r.addr);
+                        Ok(())
+                    },
+                    |r| {
+                        c.push((r.addr, r.spec));
+                        Ok(())
+                    },
+                )
+                .unwrap();
+                let want_a = CHUNKED_ALLOWED
+                    .iter()
+                    .filter(|r| (lo..hi).contains(&(r.addr as usize)))
+                    .map(|r| r.addr);
+                let want_c = CHUNKED_CMP
+                    .iter()
+                    .filter(|r| (r.addr as usize) < hi && r.end() > lo)
+                    .map(|r| (r.addr, r.spec));
+                assert!(a.iter().copied().eq(want_a), "allowed [{lo}, {hi})");
+                assert!(c.iter().copied().eq(want_c), "cmp [{lo}, {hi})");
+            }
+        }
+    }
+
+    #[test]
+    fn rule_walk_stops_at_the_first_error() {
+        let mut seen = 0;
+        let r = for_each_rule::<Chunked>(
+            0,
+            CHUNKED_SIZE,
+            |_| Ok(()),
+            |_| {
+                seen += 1;
+                Err(Error::ValidationError(ValidationKind::Compare))
+            },
+        );
+        assert_eq!(r, Err(Error::ValidationError(ValidationKind::Compare)));
+        assert_eq!(seen, 1);
     }
 }

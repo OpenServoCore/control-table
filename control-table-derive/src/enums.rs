@@ -47,7 +47,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
             // SAFETY: `ALLOWED` lists every variant of this `#[repr(u8)]`
             // enum, as for `HasAllowed`.
-            unsafe impl ::control_table::TypeRules for #enum_ty {
+            unsafe impl ::control_table::__private::TypeRules for #enum_ty {
                 const INIT: Self = Self::#v;
                 const ALLOWED: ::core::option::Option<&'static [u8]> =
                     ::core::option::Option::Some(<Self>::ALLOWED);

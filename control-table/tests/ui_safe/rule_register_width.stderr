@@ -4,7 +4,7 @@ error[E0080]: evaluation panicked: a compare rule's register side is not one fie
 28 | #[derive(control_table::Table)]
    |          ^^^^^^^^^^^^^^^^^^^^ evaluation of `_` failed inside this call
    |
-note: inside `control_table::rules::assert_rule_units`
+note: inside `control_table::__private::assert_rule_units`
   --> $RUST/core/src/panic.rs
    |
    |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));

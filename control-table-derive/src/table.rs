@@ -106,14 +106,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
         .iter()
         .map(|ty| {
             quote! {
-                ::control_table::map::SectionMeta {
+                ::control_table::SectionMeta {
                     base: <#ty>::BASE,
                     size: <#ty>::SECTION_SIZE,
                 }
             }
         })
         .collect();
-    let chunks = quote!((#size as usize).div_ceil(::control_table::map::RULE_CHUNK));
+    let chunks = quote!((#size as usize).div_ceil(::control_table::__private::RULE_CHUNK));
 
     let n_cmp = quote!(0 #(+ <#sec_tys>::CT_CMP_RULES_ABS.len())*);
     let n_allowed = quote!(0 #(+ <#sec_tys>::CT_ALLOWED_RULES_ABS.len())*);
@@ -243,29 +243,29 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             };
 
             #[doc(hidden)]
-            pub const CMP_RULES: [::control_table::rules::CmpRule; #n_cmp] = {
+            pub const CMP_RULES: [::control_table::__private::CmpRule; #n_cmp] = {
                 let mut out =
-                    [::control_table::rules::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
+                    [::control_table::__private::CmpRule { addr: 0, spec: 0, val: 0 }; #n_cmp];
                 let mut __n = 0;
                 #(#cmp_fill)*
                 out
             };
 
             #[doc(hidden)]
-            pub const ALLOWED_RULES: [::control_table::rules::AllowedRule; #n_allowed] = {
+            pub const ALLOWED_RULES: [::control_table::__private::AllowedRule; #n_allowed] = {
                 let mut out =
-                    [::control_table::rules::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
+                    [::control_table::__private::AllowedRule { addr: 0, allowed: &[] }; #n_allowed];
                 let mut __n = 0;
                 #(#allowed_fill)*
                 out
             };
 
             #[doc(hidden)]
-            pub const CMP_FROM: [u8; #chunks] = ::control_table::map::cmp_from(&Self::CMP_RULES);
+            pub const CMP_FROM: [u8; #chunks] = ::control_table::__private::cmp_from(&Self::CMP_RULES);
 
             #[doc(hidden)]
             pub const ALLOWED_FROM: [u8; #chunks] =
-                ::control_table::map::allowed_from(&Self::ALLOWED_RULES);
+                ::control_table::__private::allowed_from(&Self::ALLOWED_RULES);
 
             // Table-absolute field descriptors for the host-side exporter; not
             // in the RegisterMap trait - the exporter names the table directly.
@@ -351,7 +351,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
                 // SAFETY: the `SectionOf<Table>` bound puts the token's field
                 // inside this table, aligned for its type `__R`.
                 __T::from(unsafe {
-                    ::control_table::map::load_field(
+                    ::control_table::__private::load_field(
                         self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__R>(),
                     )
                 })
@@ -373,7 +373,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
             {
                 // SAFETY: as `get`.
                 unsafe {
-                    ::control_table::map::store_field(
+                    ::control_table::__private::store_field(
                         self.0.get().cast::<u8>().add(field.addr() as usize).cast::<__R>(),
                         __R::from(value),
                     )
@@ -411,14 +411,14 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
         // SAFETY: `base` is the cell's `UnsafeCell` pointer to the `size`-byte
         // table; the constants are built from the same derives' layout.
-        unsafe impl ::control_table::map::RegisterMap for #cell_ty {
+        unsafe impl ::control_table::RegisterMap for #cell_ty {
             const SIZE: usize = #size as usize;
             const WRITABLE: &'static [u32] = &#table_ty::WRITABLE_WORDS;
-            const SECTIONS: &'static [::control_table::map::SectionMeta] =
+            const SECTIONS: &'static [::control_table::SectionMeta] =
                 &[#(#section_metas),*];
-            const CMP_RULES: &'static [::control_table::rules::CmpRule] =
+            const CMP_RULES: &'static [::control_table::__private::CmpRule] =
                 &#table_ty::CMP_RULES;
-            const ALLOWED_RULES: &'static [::control_table::rules::AllowedRule] =
+            const ALLOWED_RULES: &'static [::control_table::__private::AllowedRule] =
                 &#table_ty::ALLOWED_RULES;
             const CMP_FROM: &'static [u8] = &#table_ty::CMP_FROM;
             const ALLOWED_FROM: &'static [u8] = &#table_ty::ALLOWED_FROM;
@@ -469,7 +469,7 @@ pub fn expand(input: &DeriveInput) -> syn::Result<TokenStream2> {
 
             #(#base_offset_asserts)*
 
-            ::control_table::rules::assert_rule_units(
+            ::control_table::__private::assert_rule_units(
                 &#table_ty::CMP_RULES,
                 &#table_ty::UNIT_START_WORDS,
             );

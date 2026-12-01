@@ -228,7 +228,7 @@ mod off_pair {
         assert!(
             Span::CT_CMP_RULES
                 .iter()
-                .all(|r| r.spec & control_table::rules::SPEC_OFF_PAIR != 0)
+                .all(|r| r.spec & control_table::__private::SPEC_OFF_PAIR != 0)
         );
     }
 }
@@ -282,7 +282,7 @@ fn within_is_one_rule_with_its_pair_bounds() {
     assert_eq!(r.len(), 2);
     assert!(
         r.iter()
-            .all(|r| (r.spec >> 8) as u8 == control_table::rules::OP_IN)
+            .all(|r| (r.spec >> 8) as u8 == control_table::__private::OP_IN)
     );
     let f = Within::CT_FIELDS;
     assert_eq!((f[0].min, f[0].max), (Some(2), Some(9)));

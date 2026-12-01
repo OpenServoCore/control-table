@@ -4,13 +4,13 @@ error[E0080]: evaluation panicked: more than 255 host-writable bool or enum byte
 23 | #[derive(Table)]
    |          ^^^^^ evaluation of `Regs::ALLOWED_FROM` failed inside this call
    |
-note: inside `control_table::map::allowed_from::<8>`
+note: inside `control_table::__private::allowed_from::<8>`
   --> $RUST/core/src/panic.rs
    |
    |           $crate::panicking::panic_fmt($crate::const_format_args!($($t)+));
    |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the failure occurred here
    |
-  ::: src/map.rs
+  ::: src/rules.rs
    |
    | /     assert!(
    | |         rules.len() <= u8::MAX as usize,

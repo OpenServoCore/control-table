@@ -1,4 +1,4 @@
-error[E0133]: call to unsafe function `control_table::View::<'a>::read_fixed` is unsafe and requires unsafe block
+error[E0133]: call to unsafe function `control_table::__private::View::<'a>::read_fixed` is unsafe and requires unsafe block
   --> tests/ui_safe/rule_read_is_unsafe.rs:10:13
    |
 10 |     let _ = view.read_fixed(1, 2);
@@ -6,18 +6,18 @@ error[E0133]: call to unsafe function `control_table::View::<'a>::read_fixed` is
    |
    = note: consult the function's documentation for information on how to avoid undefined behavior
 
-error[E0133]: call to unsafe function `control_table::rules::check_allowed` is unsafe and requires unsafe block
+error[E0133]: call to unsafe function `control_table::__private::check_allowed` is unsafe and requires unsafe block
   --> tests/ui_safe/rule_read_is_unsafe.rs:11:13
    |
-11 |     let _ = control_table::rules::check_allowed(&view, 0, &[0, 1]);
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+11 |     let _ = control_table::__private::check_allowed(&view, 0, &[0, 1]);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
    |
    = note: consult the function's documentation for information on how to avoid undefined behavior
 
-error[E0133]: call to unsafe function `control_table::rules::check_cmp` is unsafe and requires unsafe block
+error[E0133]: call to unsafe function `control_table::__private::check_cmp` is unsafe and requires unsafe block
   --> tests/ui_safe/rule_read_is_unsafe.rs:12:13
    |
-12 |     let _ = control_table::rules::check_cmp(&view, 0, 2, 0);
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
+12 |     let _ = control_table::__private::check_cmp(&view, 0, 2, 0);
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ call to unsafe function
    |
    = note: consult the function's documentation for information on how to avoid undefined behavior
