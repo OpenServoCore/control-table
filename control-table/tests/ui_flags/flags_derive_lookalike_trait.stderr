@@ -9,4 +9,5 @@ help: the trait `control_table::flags::PublicFlags` is not implemented for `Fake
    |
 17 | pub struct Fake(<Fake as PublicFlags>::Internal);
    | ^^^^^^^^^^^^^^^
+   = note: `Fake` implements similarly named trait `PublicFlags`, but not `control_table::flags::PublicFlags`
    = note: this error originates in the derive macro `control_table::Flags` (in Nightly builds, run with -Z macro-backtrace for more info)

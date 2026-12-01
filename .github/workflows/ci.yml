@@ -14,10 +14,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install Rust (stable + clippy + rustfmt)
+      # rust-src: three compile-error fixtures quote lines of core's source.
+      - name: Install Rust (stable + clippy + rustfmt + rust-src)
         uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy, rustfmt
+          components: clippy, rustfmt, rust-src
       - uses: Swatinem/rust-cache@v2
       - name: cargo fmt --check
         run: cargo fmt --all -- --check
@@ -33,11 +34,12 @@ jobs:
         run: cargo build --workspace
       # The derive crate's doc tests turn the `bitflags` feature on for the
       # whole workspace, so the run without it covers `control-table` alone.
-      # The compile-error fixtures run in the `msrv` job.
       - name: cargo test without bitflags
         run: cargo test -p control-table -- --skip compile_fail
-      - name: cargo test --features bitflags
-        run: cargo test --workspace --features control-table/bitflags -- --skip compile_fail
+      # The compile-error fixtures quote the compiler's wording. They are
+      # checked here, on stable with `bitflags` on, and nowhere else.
+      - name: cargo test --features bitflags (compile-error fixtures included)
+        run: cargo test --workspace --features control-table/bitflags
       - name: cargo test --features host
         run: cargo test -p control-table --features host -- --skip compile_fail
       - name: cargo test --features bitflags,host
@@ -54,25 +56,18 @@ jobs:
           cargo run --example flags --features control-table/bitflags
           cargo run --example export --features control-table/host
 
-  # The compile-error fixtures quote the compiler's wording, so they run on
-  # one fixed toolchain: the crate's `rust-version`.
   msrv:
-    name: rust 1.92, compile-error fixtures
+    name: rust 1.92 (rust-version)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      # rust-src: three fixtures quote lines of core's source in their error.
-      - name: Install Rust 1.92 (rust-version + rust-src)
+      - name: Install Rust 1.92
         uses: dtolnay/rust-toolchain@1.92
-        with:
-          components: rust-src
       - uses: Swatinem/rust-cache@v2
       - name: cargo build on rust-version
         run: |
           cargo +1.92 build --workspace
           cargo +1.92 build --workspace --features control-table/host
-      - name: cargo test (compile-error fixtures)
-        run: cargo +1.92 test -p control-table --features bitflags --test derive_ui --test safe_ui --test flags_ui
 
   nightly:
     name: nightly, all features
