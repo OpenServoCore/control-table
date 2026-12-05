@@ -137,7 +137,6 @@ No feature is on by default.
 | `defmt` | `defmt::Format` for `Error` and `ValidationKind`, so the firmware can log them. | The `defmt` crate. |
 | `bitflags` | The `Flags` derive, which makes a `bitflags` type a table field. The host can only set the bits the type defines. | `bitflags` 2 in the project's own `Cargo.toml`. |
 | `host` | The `control_table::host` module, which exports descriptors to JSON, reads them back and turns field bytes into values and back. It is for host tools, and the firmware build leaves it off. | `std`. It brings in `serde` and `serde_json`. |
-| `tinyslice` | The inline forms of the `tinyslice` crate for the short copies and searches, like the copy into a staging buffer and the byte search of the `bool` and enum checks, in place of the standard methods. The behavior is the same. | The `tinyslice` crate. |
 
 ## Contributing
 

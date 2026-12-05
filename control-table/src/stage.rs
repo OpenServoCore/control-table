@@ -1,5 +1,5 @@
 use crate::Error;
-use crate::slice;
+use crate::units::copy_bytes;
 use core::fmt;
 use core::marker::PhantomData;
 use heapless::Vec;
@@ -170,8 +170,8 @@ impl<M: ?Sized, const BYTES: usize, const WRITES: usize> StagedWrites<M, BYTES, 
         // overlaps neither source.
         unsafe {
             let dst = self.data.as_mut_ptr().add(data_off);
-            slice::copy_nonoverlapping(head.as_ptr(), dst, head.len());
-            slice::copy_nonoverlapping(tail.as_ptr(), dst.add(head.len()), tail.len());
+            copy_bytes(head.as_ptr(), dst, head.len());
+            copy_bytes(tail.as_ptr(), dst.add(head.len()), tail.len());
             self.data.set_len(data_off + total);
             self.entries.push_unchecked(Entry {
                 addr,

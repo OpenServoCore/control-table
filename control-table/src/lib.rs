@@ -30,7 +30,6 @@ mod layout;
 mod map;
 #[doc(hidden)]
 mod rules;
-mod slice;
 mod stage;
 pub mod units;
 #[doc(hidden)]

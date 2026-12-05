@@ -7,8 +7,7 @@
 // The `unsafe` `store_split` takes its units from the address instead, with
 // the store side of `units`, which takes fewer instructions.
 
-use crate::slice;
-use crate::units::seam_split;
+use crate::units::{read_unit, seam_split, write_unit};
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, Ordering::Relaxed};
 
 /// The width of one unit of a field of type `T`: its alignment, capped at
@@ -240,10 +239,12 @@ unsafe fn store_atomic(p: *mut u8, w: usize, v: [u8; 4]) {
 unsafe fn merge_unit(p: *mut u8, w: usize, skip: usize, n: usize, src: &[u8]) -> &[u8] {
     // SAFETY: forwarded.
     let mut v = unsafe { load_atomic(p, w) };
-    let k = slice::copy_at_most::<u8, 4>(
-        v.get_mut(skip..).unwrap_or(&mut []),
-        src.get(..n).unwrap_or(src),
-    );
+    let src_n = src.get(..n).unwrap_or(src);
+    let dst = v.get_mut(skip..).unwrap_or(&mut []);
+    let k = dst.len().min(src_n.len());
+    if let (Some(d), Some(s)) = (dst.get_mut(..k), src_n.get(..k)) {
+        d.copy_from_slice(s);
+    }
     let rest = src.get(k..).unwrap_or(&[]);
     // SAFETY: forwarded.
     unsafe { store_atomic(p, w, v) };
@@ -267,7 +268,9 @@ unsafe fn store_run(base: *mut u8, units: &[u32], lo: usize, src: &[u8]) {
             match rest.split_at_checked(w) {
                 Some((now, r)) if n == w => {
                     let mut v = [0u8; 4];
-                    slice::copy_at_most::<u8, 4>(&mut v, now);
+                    // `now` holds `w` bytes, at most 4: a byte copy through a
+                    // register, where `copy_from_slice` calls `memcpy`.
+                    write_unit(v.as_mut_ptr(), read_unit(now.as_ptr(), w), w);
                     store_atomic(p, w, v);
                     rest = r;
                 }
@@ -327,8 +330,31 @@ fn copy_part(v: [u8; 4], skip: usize, n: usize, dst: &mut [u8]) -> &mut [u8] {
         Some(parts) => parts,
         None => (&mut [][..], &mut [][..]),
     };
-    // `skip <= 3`: the shift stays under 32.
-    slice::put_le_bytes(now, u32::from_le_bytes(v) >> (8 * skip));
+    // On little-endian a shift picks the bytes from `skip`. The loads out of
+    // `v` below take a stack round trip and 12 more instructions in
+    // `read_fields` on RV32.
+    if cfg!(target_endian = "little") {
+        // `skip <= 3`: the shift stays under 32.
+        // SAFETY: `now` holds `now.len()` bytes.
+        unsafe {
+            write_unit(
+                now.as_mut_ptr(),
+                u32::from_le_bytes(v) >> (8 * skip),
+                now.len(),
+            )
+        };
+    } else {
+        let m = now.len().min(4usize.saturating_sub(skip));
+        // SAFETY: `skip + m <= 4`, so the loads stay in `v`, and `now` holds
+        // at least `m` bytes.
+        unsafe {
+            write_unit(
+                now.as_mut_ptr(),
+                read_unit(v.as_ptr().wrapping_add(skip), m),
+                m,
+            )
+        };
+    }
     rest
 }
 

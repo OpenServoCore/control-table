@@ -130,7 +130,7 @@ pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, k
 pub unsafe fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<(), Error> {
     // SAFETY: forwarded.
     let b = unsafe { view.read_fixed(addr, 1)? };
-    if crate::slice::contains(allowed, b[0]) {
+    if allowed.contains(&b[0]) {
         Ok(())
     } else {
         Err(Error::Validation(ValidationKind::Enum))
