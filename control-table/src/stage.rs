@@ -2,7 +2,7 @@ use crate::Error;
 use crate::slice;
 use core::fmt;
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
+use heapless::Vec;
 
 #[derive(Copy, Clone)]
 struct Entry {
@@ -86,13 +86,10 @@ pub struct Snapshot {
 /// # }
 /// ```
 pub struct StagedWrites<M: ?Sized, const BYTES: usize = 256, const WRITES: usize = 16> {
-    // `data[..data_len]` and `entries[..entry_len]` are initialized. Every
-    // entry's bytes lie inside `data[..data_len]`, in entry order, and
-    // `data_len` is the end of the last entry's bytes (0 with no entry).
-    data: [MaybeUninit<u8>; BYTES],
-    entries: [MaybeUninit<Entry>; WRITES],
-    data_len: usize,
-    entry_len: usize,
+    // Every entry's bytes lie inside `data`, in entry order, and `data` ends
+    // where the last entry's bytes end (empty with no entry).
+    data: Vec<u8, BYTES>,
+    entries: Vec<Entry, WRITES>,
     _table: PhantomData<fn(&M)>,
 }
 
@@ -106,35 +103,33 @@ impl<M: ?Sized, const BYTES: usize, const WRITES: usize> StagedWrites<M, BYTES, 
             );
         }
         Self {
-            data: [MaybeUninit::uninit(); BYTES],
-            entries: [MaybeUninit::uninit(); WRITES],
-            data_len: 0,
-            entry_len: 0,
+            data: Vec::new(),
+            entries: Vec::new(),
             _table: PhantomData,
         }
     }
 
     /// Drops every staged write.
     pub fn clear(&mut self) {
-        self.data_len = 0;
-        self.entry_len = 0;
+        self.data.clear();
+        self.entries.clear();
     }
 
     /// Returns `true` when nothing is staged.
-    pub const fn is_empty(&self) -> bool {
-        self.entry_len == 0
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
     }
 
     /// Returns the number of staged writes.
-    pub const fn len(&self) -> usize {
-        self.entry_len
+    pub fn len(&self) -> usize {
+        self.entries.len()
     }
 
     /// Marks the current end of the buffer, for a later
     /// [`revert_to`](Self::revert_to) or [`iter_from`](Self::iter_from).
-    pub const fn snapshot(&self) -> Snapshot {
+    pub fn snapshot(&self) -> Snapshot {
         Snapshot {
-            writes: self.entry_len as u16,
+            writes: self.entries.len() as u16,
         }
     }
 
@@ -144,61 +139,53 @@ impl<M: ?Sized, const BYTES: usize, const WRITES: usize> StagedWrites<M, BYTES, 
     /// than the buffer holds changes nothing.
     pub fn revert_to(&mut self, snap: &Snapshot) {
         let keep = snap.writes as usize;
-        if keep >= self.entry_len {
+        if keep >= self.entries.len() {
             return;
         }
         // The data ends where the last kept write ends, whatever the buffer
         // held when `snap` was taken.
-        self.data_len = match keep.checked_sub(1).and_then(|i| self.entries().get(i)) {
+        let end = match keep.checked_sub(1).and_then(|i| self.entries.get(i)) {
             Some(last) => last.end(),
             None => 0,
         };
-        self.entry_len = keep;
-    }
-
-    fn entries(&self) -> &[Entry] {
-        // SAFETY: `entries[..entry_len]` is initialized.
-        unsafe { core::slice::from_raw_parts(self.entries.as_ptr().cast(), self.entry_len) }
-    }
-
-    fn data(&self) -> &[u8] {
-        // SAFETY: `data[..data_len]` is initialized.
-        unsafe { core::slice::from_raw_parts(self.data.as_ptr().cast(), self.data_len) }
+        // SAFETY: `end` is 0 or the end of a kept write's bytes, which lie
+        // inside `data` (struct invariant), so the shorter length covers
+        // initialized bytes only.
+        unsafe { self.data.set_len(end) };
+        self.entries.truncate(keep);
     }
 
     // One staged write at `addr`, without any check: `stage_split` checks
     // first. `StagingFull` when the bytes or one more write do not fit, and
     // nothing is staged then.
     pub(crate) fn push_split(&mut self, addr: u16, head: &[u8], tail: &[u8]) -> Result<(), Error> {
-        let data_off = self.data_len;
+        let data_off = self.data.len();
         let total = head.len() + tail.len();
-        if data_off + total > BYTES || self.entry_len >= WRITES {
+        if data_off + total > BYTES || self.entries.is_full() {
             return Err(Error::StagingFull);
         }
         // SAFETY: the check above leaves room for `total` bytes past
         // `data_off` and for one entry. The copies write exactly those bytes
-        // before the lengths cover them, and the buffer is owned, so it
+        // before the length covers them, and the buffer is owned, so it
         // overlaps neither source.
         unsafe {
-            let dst = self.data.as_mut_ptr().cast::<u8>().add(data_off);
+            let dst = self.data.as_mut_ptr().add(data_off);
             slice::copy_nonoverlapping(head.as_ptr(), dst, head.len());
             slice::copy_nonoverlapping(tail.as_ptr(), dst.add(head.len()), tail.len());
-            self.entries
-                .as_mut_ptr()
-                .cast::<Entry>()
-                .add(self.entry_len)
-                .write(Entry {
-                    addr,
-                    len: total as u16,
-                    data_off: data_off as u16,
-                });
+            self.data.set_len(data_off + total);
+            self.entries.push_unchecked(Entry {
+                addr,
+                len: total as u16,
+                data_off: data_off as u16,
+            });
         }
-        self.data_len = data_off + total;
-        self.entry_len += 1;
         Ok(())
     }
 
     /// Returns every staged write as `(addr, bytes)`, oldest first.
+    ///
+    /// The walk has at most `WRITES` items. Code that copies them into a
+    /// list of `WRITES` slots can rely on that bound.
     pub fn iter(&self) -> impl Iterator<Item = (u16, &[u8])> + '_ {
         self.iter_from(&Snapshot { writes: 0 })
     }
@@ -207,12 +194,12 @@ impl<M: ?Sized, const BYTES: usize, const WRITES: usize> StagedWrites<M, BYTES, 
     /// first.
     ///
     /// A snapshot that counts more writes than the buffer holds gives an
-    /// empty walk.
+    /// empty walk. The walk has at most `WRITES` items.
     pub fn iter_from(&self, snap: &Snapshot) -> impl Iterator<Item = (u16, &[u8])> + '_ {
         // `get` keeps the walk free of a panic path. Every entry's range is
         // inside `data` by construction.
-        let data = self.data();
-        self.entries()
+        let data = self.data.as_slice();
+        self.entries
             .get(snap.writes as usize..)
             .unwrap_or(&[])
             .iter()
@@ -260,9 +247,9 @@ mod tests {
             s.push_split(1, &fill[..room], &[0]),
             Err(Error::StagingFull)
         );
-        assert_eq!(s.data_len, 6, "a rejected push stages no byte");
+        assert_eq!(s.data.len(), 6, "a rejected push stages no byte");
         s.push_split(1, &fill[..room - 1], &[0]).unwrap();
-        assert_eq!(s.data_len, 32);
+        assert_eq!(s.data.len(), 32);
     }
 
     #[test]
@@ -272,7 +259,7 @@ mod tests {
             s.push_split(a, &[1], &[]).unwrap();
         }
         assert_eq!(s.push_split(0, &[2], &[3]), Err(Error::StagingFull));
-        assert_eq!((s.len(), s.data_len), (4, 4));
+        assert_eq!((s.len(), s.data.len()), (4, 4));
     }
 
     #[test]
@@ -285,7 +272,7 @@ mod tests {
         assert!(s.iter_from(&snap).eq([(2, &[3][..]), (3, &[4, 5][..])]));
         s.revert_to(&snap);
         assert!(s.iter().eq([(1, &[1, 2][..])]));
-        assert_eq!(s.data_len, 2);
+        assert_eq!(s.data.len(), 2);
         // The room is free again.
         s.push_split(4, &[6], &[]).unwrap();
         assert!(s.iter().eq([(1, &[1, 2][..]), (4, &[6][..])]));
@@ -324,6 +311,75 @@ mod tests {
         s.revert_to(&late);
         assert!(s.iter().eq([(3, &[3][..])]));
         assert_eq!(s.iter_from(&late).count(), 0);
+    }
+
+    /// 232 bytes on a 32-bit target: the data, six bytes per write and the
+    /// two lengths, with no padding.
+    #[test]
+    fn the_default_firmware_buffer_has_no_padding() {
+        assert_eq!(
+            core::mem::size_of::<StagedWrites<(), 128, 16>>(),
+            128 + 16 * 6 + 2 * core::mem::size_of::<usize>()
+        );
+    }
+
+    #[test]
+    fn a_walk_has_at_most_writes_items() {
+        let mut s = Staged::new();
+        while s.push_split(1, &[], &[]).is_ok() {}
+        assert_eq!(s.len(), 4);
+        assert_eq!(s.iter().count(), 4);
+        assert_eq!(s.iter_from(&Snapshot { writes: 0 }).count(), 4);
+    }
+
+    #[test]
+    fn a_full_buffer_refuses_a_push_and_changes_nothing() {
+        let fill = [9u8; 32];
+        let mut s = Staged::new();
+        s.push_split(1, &fill[..20], &fill[..10]).unwrap();
+        s.push_split(2, &fill[..1], &[3]).unwrap();
+        let before: std::vec::Vec<_> = s.iter().map(|(a, b)| (a, b.to_vec())).collect();
+        let snap = s.snapshot();
+
+        assert_eq!(s.push_split(3, &[4], &[]), Err(Error::StagingFull));
+        assert_eq!(s.push_split(3, &[], &[4]), Err(Error::StagingFull));
+        let after: std::vec::Vec<_> = s.iter().map(|(a, b)| (a, b.to_vec())).collect();
+        assert_eq!(after, before);
+        assert_eq!((s.snapshot(), s.data.len()), (snap, 32));
+
+        // Out of writes with bytes to spare.
+        let mut s = Staged::new();
+        for a in 0..4 {
+            s.push_split(a, &[a as u8], &[]).unwrap();
+        }
+        assert_eq!(s.push_split(4, &[], &[]), Err(Error::StagingFull));
+        assert!(s.iter().map(|(a, _)| a).eq(0..4));
+        assert_eq!((s.len(), s.data.len()), (4, 4));
+    }
+
+    #[test]
+    fn revert_to_frees_exactly_the_bytes_after_the_last_kept_write() {
+        let mut s = Staged::new();
+        s.push_split(1, &[1, 2], &[3]).unwrap();
+        s.push_split(2, &[4], &[5, 6]).unwrap();
+        let mid = s.snapshot();
+        s.push_split(3, &[7; 10], &[8; 6]).unwrap();
+        s.push_split(4, &[], &[9]).unwrap();
+        assert_eq!((s.len(), s.data.len()), (4, 23));
+
+        s.revert_to(&mid);
+        assert_eq!((s.len(), s.data.len()), (2, 6));
+        assert!(s.iter().eq([(1, &[1, 2, 3][..]), (2, &[4, 5, 6][..])]));
+        // The freed room takes the whole rest, and not one byte more.
+        let fill = [0u8; 32];
+        assert_eq!(s.push_split(5, &fill[..26], &[0]), Err(Error::StagingFull));
+        s.push_split(5, &fill[..20], &fill[..6]).unwrap();
+        assert_eq!(s.data.len(), 32);
+
+        s.revert_to(&Snapshot { writes: 0 });
+        assert!(s.is_empty());
+        assert_eq!(s.data.len(), 0);
+        assert_eq!(s.iter().count(), 0);
     }
 
     #[test]
