@@ -1,5 +1,6 @@
 use crate::Error;
 use crate::field_units::load_atomic;
+use crate::units::{read_unit, write_unit};
 
 // Live base pointer + size plus one pending overlay, so a check sees the value
 // about to be committed on top of live storage. The overlay is up to two
@@ -123,7 +124,14 @@ impl<'a> View<'a> {
             },
         };
         if let Some(dst) = out.get_mut(a - lo..len) {
-            crate::slice::copy_from_split_at_most::<u8, 4>(dst, head, tail);
+            let h = head.len().min(dst.len());
+            let (d1, d2) = dst.split_at_mut(h);
+            let t = tail.len().min(d2.len());
+            if let (Some(s1), Some(s2), Some(d2)) = (head.get(..h), tail.get(..t), d2.get_mut(..t))
+            {
+                d1.copy_from_slice(s1);
+                d2.copy_from_slice(s2);
+            }
         }
         out
     }
@@ -135,7 +143,17 @@ impl<'a> View<'a> {
 /// `p` must be valid for `len.min(4)` byte reads.
 unsafe fn load_le4(p: *const u8, len: usize) -> [u8; 4] {
     // SAFETY: caller guarantees `len.min(4)` readable bytes at `p`.
-    unsafe { crate::slice::read_le_bytes(p, len) }.to_le_bytes()
+    let v = unsafe { read_unit(p, len) };
+    // On little-endian the zero-padded value is already the bytes in memory
+    // order. The copy through `out` costs 19 more instructions in
+    // `read_fixed` on RV32.
+    if cfg!(target_endian = "little") {
+        return v.to_le_bytes();
+    }
+    let mut out = [0u8; 4];
+    // SAFETY: `out` holds 4 bytes.
+    unsafe { write_unit(out.as_mut_ptr(), v, len) };
+    out
 }
 
 #[cfg(test)]

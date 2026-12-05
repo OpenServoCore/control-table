@@ -28,8 +28,6 @@ jobs:
         run: cargo clippy --workspace --tests --features control-table/defmt -- -D warnings
       - name: cargo clippy --features bitflags
         run: cargo clippy --workspace --tests --features control-table/bitflags -- -D warnings
-      - name: cargo clippy --features tinyslice
-        run: cargo clippy --workspace --tests --features control-table/tinyslice -- -D warnings
       - name: cargo clippy --features host
         run: cargo clippy --workspace --tests --examples --features control-table/host,control-table/bitflags -- -D warnings
       - name: cargo build
@@ -42,8 +40,6 @@ jobs:
       # checked here, on stable with `bitflags` on, and nowhere else.
       - name: cargo test --features bitflags (compile-error fixtures included)
         run: cargo test --workspace --features control-table/bitflags
-      - name: cargo test --features tinyslice
-        run: cargo test -p control-table --features tinyslice -- --skip compile_fail
       - name: cargo test --features host
         run: cargo test -p control-table --features host -- --skip compile_fail
       - name: cargo test --features bitflags,host
@@ -72,7 +68,6 @@ jobs:
         run: |
           cargo +1.92 build --workspace
           cargo +1.92 build --workspace --features control-table/host
-          cargo +1.92 build --workspace --features control-table/tinyslice
 
   # The shared cell's claim is about data races, which only Miri sees: the
   # thread tests pass natively with plain loads too.
@@ -88,8 +83,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: cargo miri test
         run: cargo +nightly miri test -p control-table --features bitflags --lib --test shared_cell --test checked_writes --test flags_field --test as_field --test array_elems
-      - name: cargo miri test --features tinyslice
-        run: cargo +nightly miri test -p control-table --features bitflags,tinyslice --lib --test shared_cell --test checked_writes --test flags_field --test as_field --test array_elems
-      # `units::load_unit` has a branch for big-endian targets.
+      # The unit byte copies and their callers in `view` and `field_units`
+      # have a branch for big-endian targets.
       - name: cargo miri test, big-endian
-        run: cargo +nightly miri test --target s390x-unknown-linux-gnu -p control-table --lib units::tests
+        run: cargo +nightly miri test --target s390x-unknown-linux-gnu -p control-table --lib

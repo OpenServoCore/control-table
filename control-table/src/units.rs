@@ -82,8 +82,6 @@
 //! [`RegisterFile`]: crate::RegisterFile
 //! [`RegisterFile::store_split`]: crate::RegisterFile::store_split
 
-use crate::slice;
-
 /// Returns the width in bytes, 1, 2 or 4, of the unit at address `addr` with
 /// `left` bytes of the copy to go.
 ///
@@ -137,10 +135,138 @@ pub unsafe fn load_unit(dst: *mut u8, src: *const u8, w: usize) {
                 _ => dst.write(v as u8),
             }
         } else {
-            // The unit's bytes in memory order, as little-endian bytes.
-            #[cfg(target_endian = "big")]
-            let v = v.swap_bytes() >> (32 - 8 * w);
-            slice::write_le_bytes(dst, v, w);
+            write_unit(dst, v, w);
+        }
+    }
+}
+
+/// Stores the low `min(width, 4)` bytes of `v` at `dst` in native byte order,
+/// one byte store each: the bytes of `v` as a `width`-byte integer, the way
+/// a store of that width would lay them out. `dst` needs no alignment.
+///
+/// # Safety
+/// `dst` is valid for writes of `min(width, 4)` bytes.
+#[inline(always)]
+pub(crate) unsafe fn write_unit(dst: *mut u8, v: u32, width: usize) {
+    // A chain of byte stores from a register: a copy of the bytes would be
+    // a run-time-length `memcpy` call.
+    // SAFETY (each store): its offset is below `min(width, 4)`.
+    #[cfg(target_endian = "little")]
+    unsafe {
+        if width == 0 {
+            return;
+        }
+        dst.write(v as u8);
+        if width == 1 {
+            return;
+        }
+        dst.add(1).write((v >> 8) as u8);
+        if width == 2 {
+            return;
+        }
+        dst.add(2).write((v >> 16) as u8);
+        if width == 3 {
+            return;
+        }
+        dst.add(3).write((v >> 24) as u8);
+    }
+    #[cfg(target_endian = "big")]
+    unsafe {
+        match width {
+            0 => {}
+            1 => dst.write(v as u8),
+            2 => {
+                dst.write((v >> 8) as u8);
+                dst.add(1).write(v as u8);
+            }
+            3 => {
+                dst.write((v >> 16) as u8);
+                dst.add(1).write((v >> 8) as u8);
+                dst.add(2).write(v as u8);
+            }
+            _ => {
+                dst.write((v >> 24) as u8);
+                dst.add(1).write((v >> 16) as u8);
+                dst.add(2).write((v >> 8) as u8);
+                dst.add(3).write(v as u8);
+            }
+        }
+    }
+}
+
+/// Copies `n` bytes from `src` to `dst`. A count of 0 to 3 is copied in
+/// place, one byte load and store each in address order, and makes no call.
+/// A larger count goes to `core::ptr::copy_nonoverlapping`, which calls
+/// `memcpy`.
+///
+/// # Safety
+/// `src` is valid for reads and `dst` for writes of `n` bytes, and the two
+/// do not overlap.
+#[inline(always)]
+pub(crate) unsafe fn copy_bytes(src: *const u8, dst: *mut u8, n: usize) {
+    // SAFETY (each access): its offset is below `n`.
+    unsafe {
+        if n <= 3 {
+            // Volatile, so each byte stays one load and one store and the
+            // compiler cannot join them into a `memcpy` call.
+            if n == 0 {
+                return;
+            }
+            dst.write_volatile(src.read_volatile());
+            if n == 1 {
+                return;
+            }
+            dst.add(1).write_volatile(src.add(1).read_volatile());
+            if n == 2 {
+                return;
+            }
+            dst.add(2).write_volatile(src.add(2).read_volatile());
+        } else {
+            core::ptr::copy_nonoverlapping(src, dst, n);
+        }
+    }
+}
+
+/// Loads `min(width, 4)` bytes at `src` as an integer of that width in
+/// native byte order, one byte load each. The bytes above it are zero. `src`
+/// needs no alignment.
+///
+/// # Safety
+/// `src` is valid for reads of `min(width, 4)` bytes.
+#[inline(always)]
+pub(crate) unsafe fn read_unit(src: *const u8, width: usize) -> u32 {
+    // SAFETY (each load): its offset is below `min(width, 4)`.
+    unsafe {
+        if width == 0 {
+            return 0;
+        }
+        let mut v = src.read() as u32;
+        if width == 1 {
+            return v;
+        }
+        #[cfg(target_endian = "little")]
+        {
+            v |= (src.add(1).read() as u32) << 8;
+            if width == 2 {
+                return v;
+            }
+            v |= (src.add(2).read() as u32) << 16;
+            if width == 3 {
+                return v;
+            }
+            v | (src.add(3).read() as u32) << 24
+        }
+        #[cfg(target_endian = "big")]
+        {
+            v = v << 8 | src.add(1).read() as u32;
+            if width == 2 {
+                return v;
+            }
+            v = v << 8 | src.add(2).read() as u32;
+            if width == 3 {
+                return v;
+            }
+            v << 8 | src.add(3).read() as u32
         }
     }
 }
@@ -215,7 +341,14 @@ pub(crate) fn seam_split<'a>(
     let (trail, post) = tail
         .split_at_checked((4 - off).min(tail.len()))
         .unwrap_or((tail, &[]));
-    let n = slice::copy_from_split_at_most::<u8, 4>(word, lead, trail);
+    // `lead` holds at most `off` bytes and `trail` at most `4 - off`.
+    let h = lead.len();
+    let n = h + trail.len();
+    let Some((a, b)) = word.get_mut(..n).and_then(|w| w.split_at_mut_checked(h)) else {
+        return (pre, 0, post);
+    };
+    a.copy_from_slice(lead);
+    b.copy_from_slice(trail);
     (pre, n, post)
 }
 

@@ -269,7 +269,7 @@ pub trait RegisterFile: RegisterMap {
         };
         for r in rules::allowed_rules_in::<Self>(lo, hi) {
             match bytes.get(r.addr as usize - lo) {
-                Some(&b) if !crate::slice::contains(r.allowed, b) => {
+                Some(&b) if !r.allowed.contains(&b) => {
                     return Err(Error::Validation(crate::ValidationKind::Enum));
                 }
                 _ => {}

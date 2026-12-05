@@ -252,3 +252,140 @@ fn copy_stores_each_aligned_field_whole() {
         }
     }
 }
+
+// `write_unit` and `read_unit` against the standard byte conversions.
+
+const FILL: u8 = 0xA5;
+
+/// Edge values, a walking bit and a pseudo-random run.
+fn unit_values() -> impl Iterator<Item = u32> {
+    let edges = [
+        0,
+        1,
+        0x7F,
+        0x80,
+        0xFF,
+        0x100,
+        0xFFFF,
+        0x1_0000,
+        0xFF_FFFF,
+        0x100_0000,
+        0x7FFF_FFFF,
+        0x8000_0000,
+        0xFFFF_FFFF,
+        0x0102_0304,
+        0x1234_5678,
+        0xDEAD_BEEF,
+    ];
+    let walking = (0..32).map(|b| 1u32 << b);
+    let lcg = (0..64u32).scan(0x9E37_79B9u32, |s, _| {
+        *s = s.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        Some(*s)
+    });
+    edges.into_iter().chain(walking).chain(lcg)
+}
+
+fn width_mask(width: usize) -> u32 {
+    match width {
+        0 => 0,
+        1 => 0xFF,
+        2 => 0xFFFF,
+        3 => 0xFF_FFFF,
+        _ => 0xFFFF_FFFF,
+    }
+}
+
+/// The bytes of `v` as an integer of `width` bytes in the target's order,
+/// and their count.
+fn native_bytes(v: u32, width: usize) -> ([u8; 4], usize) {
+    let w = width.min(4);
+    let mut out = [0u8; 4];
+    match w {
+        0 => {}
+        1 => out[..1].copy_from_slice(&(v as u8).to_ne_bytes()),
+        2 => out[..2].copy_from_slice(&(v as u16).to_ne_bytes()),
+        3 if cfg!(target_endian = "little") => out[..3].copy_from_slice(&v.to_le_bytes()[..3]),
+        3 => out[..3].copy_from_slice(&(v & 0xFF_FFFF).to_be_bytes()[1..]),
+        _ => out.copy_from_slice(&v.to_ne_bytes()),
+    }
+    (out, w)
+}
+
+#[test]
+fn write_unit_stores_the_native_bytes_of_its_width() {
+    for width in 0..=6 {
+        for v in unit_values() {
+            let mut buf = [FILL; 6];
+            // SAFETY: `buf` holds 6 bytes, and the store takes at most 4.
+            unsafe { write_unit(buf.as_mut_ptr(), v, width) };
+            let (want, w) = native_bytes(v, width);
+            assert_eq!(buf[..w], want[..w], "width {width} v {v:#x}");
+            assert!(
+                buf[w..].iter().all(|&b| b == FILL),
+                "width {width} v {v:#x}: {buf:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn read_unit_loads_the_native_bytes_of_its_width() {
+    for width in 0..=6 {
+        for v in unit_values() {
+            let mut buf = [FILL; 6];
+            let (bytes, w) = native_bytes(v, width);
+            buf[..w].copy_from_slice(&bytes[..w]);
+            // SAFETY: `buf` holds 6 bytes, and the load takes at most 4.
+            let got = unsafe { read_unit(buf.as_ptr(), width) };
+            assert_eq!(got, v & width_mask(width), "width {width} v {v:#x}");
+        }
+    }
+}
+
+#[test]
+fn read_unit_inverts_write_unit() {
+    for width in 0..=6 {
+        for v in unit_values() {
+            let mut buf = [FILL; 6];
+            // SAFETY: as in the two tests above.
+            let got = unsafe {
+                write_unit(buf.as_mut_ptr(), v, width);
+                read_unit(buf.as_ptr(), width)
+            };
+            assert_eq!(got, v & width_mask(width), "width {width} v {v:#x}");
+        }
+    }
+}
+
+/// A full-width store is the native layout of the `u32`, and a 2-byte one
+/// that of the `u16`, at any alignment.
+#[test]
+fn write_unit_matches_to_ne_bytes() {
+    for v in unit_values() {
+        for at in 0..3 {
+            let mut buf = [0u8; 6];
+            // SAFETY: `at + 4 <= 6`.
+            unsafe { write_unit(buf.as_mut_ptr().add(at), v, 4) };
+            assert_eq!(buf[at..at + 4], v.to_ne_bytes());
+            // SAFETY: as above.
+            unsafe { write_unit(buf.as_mut_ptr().add(at), v, 2) };
+            assert_eq!(buf[at..at + 2], (v as u16).to_ne_bytes());
+        }
+    }
+}
+
+/// Every count from 0 past the in-place cut copies exactly its bytes and
+/// leaves the rest of the destination alone.
+#[test]
+fn copy_bytes_copies_exactly_n_bytes() {
+    let src: [u8; 8] = core::array::from_fn(|i| i as u8 + 1);
+    for n in 0..=8 {
+        let mut dst = [FILL; 10];
+        // SAFETY: `src` holds 8 bytes and `dst` 10, `n <= 8`, and the two
+        // are separate arrays.
+        unsafe { copy_bytes(src.as_ptr(), dst.as_mut_ptr().add(1), n) };
+        assert_eq!(dst[1..1 + n], src[..n], "n {n}");
+        assert_eq!(dst[0], FILL, "n {n}");
+        assert!(dst[1 + n..].iter().all(|&b| b == FILL), "n {n}: {dst:?}");
+    }
+}
