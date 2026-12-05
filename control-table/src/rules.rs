@@ -120,6 +120,18 @@ pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, k
     }
 }
 
+/// Whether `haystack` holds `byte`, by a plain byte loop. `<[u8]>::contains`
+/// links core's word-at-a-time search, about 200 bytes of code.
+#[inline]
+pub(crate) fn contains_byte(haystack: &[u8], byte: u8) -> bool {
+    for &b in haystack {
+        if b == byte {
+            return true;
+        }
+    }
+    false
+}
+
 /// Enum/bool rule: the candidate byte must be one of `allowed`.
 ///
 /// # Safety
@@ -130,7 +142,7 @@ pub const fn assert_rule_const(v: i128, width: usize, signed: bool, abs: bool, k
 pub unsafe fn check_allowed(view: &View, addr: u16, allowed: &[u8]) -> Result<(), Error> {
     // SAFETY: forwarded.
     let b = unsafe { view.read_fixed(addr, 1)? };
-    if allowed.contains(&b[0]) {
+    if contains_byte(allowed, b[0]) {
         Ok(())
     } else {
         Err(Error::Validation(ValidationKind::Enum))

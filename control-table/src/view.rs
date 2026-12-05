@@ -1,6 +1,6 @@
 use crate::Error;
 use crate::field_units::load_atomic;
-use crate::units::{read_unit, write_unit};
+use crate::units::{copy_at_most_4, read_unit, write_unit};
 
 // Live base pointer + size plus one pending overlay, so a check sees the value
 // about to be committed on top of live storage. The overlay is up to two
@@ -129,8 +129,12 @@ impl<'a> View<'a> {
             let t = tail.len().min(d2.len());
             if let (Some(s1), Some(s2), Some(d2)) = (head.get(..h), tail.get(..t), d2.get_mut(..t))
             {
-                d1.copy_from_slice(s1);
-                d2.copy_from_slice(s2);
+                // SAFETY: each source is as long as its destination, at
+                // most 4 bytes.
+                unsafe {
+                    copy_at_most_4(s1.as_ptr(), d1.as_mut_ptr(), d1.len());
+                    copy_at_most_4(s2.as_ptr(), d2.as_mut_ptr(), d2.len());
+                }
             }
         }
         out

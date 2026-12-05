@@ -227,6 +227,35 @@ pub(crate) unsafe fn copy_bytes(src: *const u8, dst: *mut u8, n: usize) {
     }
 }
 
+/// Copies `min(n, 4)` bytes from `src` to `dst`, one byte load and store
+/// each in address order, with no loop and no call.
+///
+/// # Safety
+/// `src` is valid for reads and `dst` for writes of `min(n, 4)` bytes, and
+/// the two do not overlap.
+#[inline(always)]
+pub(crate) unsafe fn copy_at_most_4(src: *const u8, dst: *mut u8, n: usize) {
+    // SAFETY (each access): its offset is below `min(n, 4)`.
+    unsafe {
+        if n == 0 {
+            return;
+        }
+        dst.write_volatile(src.read_volatile());
+        if n == 1 {
+            return;
+        }
+        dst.add(1).write_volatile(src.add(1).read_volatile());
+        if n == 2 {
+            return;
+        }
+        dst.add(2).write_volatile(src.add(2).read_volatile());
+        if n == 3 {
+            return;
+        }
+        dst.add(3).write_volatile(src.add(3).read_volatile());
+    }
+}
+
 /// Loads `min(width, 4)` bytes at `src` as an integer of that width in
 /// native byte order, one byte load each. The bytes above it are zero. `src`
 /// needs no alignment.
@@ -347,8 +376,12 @@ pub(crate) fn seam_split<'a>(
     let Some((a, b)) = word.get_mut(..n).and_then(|w| w.split_at_mut_checked(h)) else {
         return (pre, 0, post);
     };
-    a.copy_from_slice(lead);
-    b.copy_from_slice(trail);
+    // SAFETY: `a` holds `lead.len()` bytes and `b` `trail.len()`, each at
+    // most 4.
+    unsafe {
+        copy_at_most_4(lead.as_ptr(), a.as_mut_ptr(), a.len());
+        copy_at_most_4(trail.as_ptr(), b.as_mut_ptr(), b.len());
+    }
     (pre, n, post)
 }
 
