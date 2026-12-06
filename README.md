@@ -18,11 +18,11 @@ Safe code cannot break the table's memory safety. In the few places where Rust's
 
 ## Getting started
 
-The crate is not on crates.io yet, so add it as a git dependency:
+Add it to `Cargo.toml`:
 
 ```toml
 [dependencies]
-control-table = { git = "https://github.com/OpenServoCore/control-table" }
+control-table = "0.1"
 ```
 
 The derive macros come with it. `control-table-derive` needs no entry of its own.
